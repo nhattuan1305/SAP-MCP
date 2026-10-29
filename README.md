@@ -16,9 +16,9 @@ cp systems.example.json systems.json   # sửa URL, user, password
 **Windows** — nhấp đúp `run.bat`, hoặc:
 
 ```bat
-run.bat              :: cổng 8766, chế độ focused (50 tool)
+run.bat              :: cổng 8766, chế độ focused (52 tool)
 run.bat 8767         :: đổi cổng
-run.bat 8767 expert  :: đổi cổng + bật đủ 66 tool
+run.bat 8767 expert  :: đổi cổng + bật đủ 68 tool
 ```
 
 `run.bat` tự đặt console về UTF-8 (log có tiếng Việt, console cp1252 sẽ làm
@@ -74,6 +74,21 @@ tự khởi động tiến trình như kiểu `stdio`.
 
 Object trong namespace SAP chuẩn **luôn** bị từ chối, không cấu hình tắt được.
 
+**Đổi client hoặc ngôn ngữ cho một lời gọi** bằng hậu tố tên hệ, không cần thêm
+hệ mới vào `systems.json`. Áp dụng cho mọi tool:
+
+```
+NDK          client và ngôn ngữ như cấu hình
+NDK:410      client 410
+NDK:EN       thông báo lỗi bằng tiếng Anh (khi hệ cấu hình JA)
+NDK:410:EN   cả hai
+```
+
+Hệ dẫn xuất có session riêng, nên lock handle lấy ở `NDK:410` phải dùng tiếp
+với `NDK:410`. User và mật khẩu giữ nguyên, nên user đó phải tồn tại ở client
+kia. Cần nhớ: chứng từ, BTE (`TBE34`), customizing đều đi theo client. Query
+nhầm client vẫn ra dữ liệu, chỉ là dữ liệu của client khác.
+
 **`debug_timeout` không phải chỉ là con số cho dễ chịu.** Code dừng ở breakpoint
 giữ luôn request HTTP đã chạy nó, nên `timeout` thường (30s) cắt ngang giữa lúc
 bạn đang xem biến: luồng chạy nền chết và kết quả report mất trắng, `DebuggerDetach`
@@ -87,15 +102,19 @@ một report treo sẽ ôm một work process của SAP nửa tiếng mà không
 |---|---|---|
 | `SAP_MCP_SYSTEMS` | `./systems.json` | Đường dẫn file cấu hình |
 | `SAP_MCP_PORT` | `8766` | Cổng HTTP |
-| `SAP_MCP_MODE` | `focused` | `focused` (50 tool) hoặc `expert` (66 tool) |
+| `SAP_MCP_MODE` | `focused` | `focused` (52 tool) hoặc `expert` (68 tool) |
 | `SAP_MCP_DISABLED_GROUPS` | — | Tắt vùng tính năng, ví dụ `C` hoặc `C,D` |
 
 Mã nhóm: `C` transport request, `D` debugger, `P` chẩn đoán runtime (dump,
 trace) — xem mục Tool bên dưới. Các mã `T` `N` `G` `GC` `R` `I` `H` `5`/`U` `X`
 dành cho P2–P5. Tool lõi không thuộc nhóm nào và luôn được bật. Tắt cả hai
-(`SAP_MCP_DISABLED_GROUPS=D,P`) đưa focused/expert về lại 30/45 tool.
+(`SAP_MCP_DISABLED_GROUPS=D,P`) đưa focused/expert về lại 32/47 tool.
 
 ## Tool
+
+Server gửi kèm **hướng dẫn quy trình** cho agent lúc kết nối (`INSTRUCTIONS` trong
+`server.py`): gọi tool nào trước, gặp lỗi nào thì chuyển sang tool nào. Một unit
+test chặn trường hợp hướng dẫn nhắc tới tool không còn tồn tại.
 
 **Quản trị** `ListSystems` `GetConnectionInfo` `GetSystemInfo`
 
@@ -103,6 +122,9 @@ dành cho P2–P5. Tool lõi không thuộc nhóm nào và luôn được bật.
 `GetFunctionGroup` `SyntaxCheck`
 · *expert:* `GetProgram` `GetClass` `GetInterface` `GetInclude` `GetFunction`
 `GetClassInclude`
+
+`GetSource` nhận thẳng `uri` mà `SearchObject` trả về (`GetSource(uri=...)`),
+nên không cần biết loại object hay function group trước.
 
 `GetSource` đọc được **một đoạn** thay vì cả object: `around="SELECT"` lấy cửa
 sổ quanh lần xuất hiện đầu tiên ngoài chú thích, hoặc `from_line`/`to_line` lấy
@@ -113,7 +135,24 @@ xoá phần còn lại. `GetPackage` có trần `max_objects` và nói rõ khi �
 **Tìm** `SearchObject` `GrepObjects` `GrepPackages`
 · *expert:* `GrepObject` `GrepPackage`
 
-**Dữ liệu** `RunQuery` `GetTableContents`
+**Dữ liệu** `RunQuery` `GetTableContents` `GetTableStructure`
+`FindExitRegistrations`
+
+`GetTableStructure` cho danh sách cột của một bảng/structure: khoá, kiểu, độ
+dài, data element, check table, mô tả (ưu tiên tiếng Anh). Nó còn báo bảng có
+theo client hay không. Gọi nó trước `RunQuery` để khỏi đoán tên cột. Dữ liệu
+lấy từ `DD03L`/`DD02T`/`DD03T`/`DD04T` qua cùng endpoint với `RunQuery`. Database
+view không có cột trong `DD03L`, tool sẽ báo và chỉ sang `DD27S`.
+
+`FindExitRegistrations` trả lời "tên này đang được đăng ký ở đâu" cho những
+chỗ gọi động mà `FindReferences` không thấy. Tên có thể là FM, class, event
+BTE, BAdI definition/implementation, enhancement, và tra được cả hai chiều
+(FM → event, event → FM). Tool hỏi một lượt `TBE31/32/34`, `TPS31/32/34`,
+`SXC_EXIT`, `SXC_CLASS`, `ENHOBJ`, `MODSAP`, `MODACT`. Bảng nào lỗi thì báo
+riêng bảng đó, các bảng khác vẫn chạy. Nhận `*` làm ký tự đại diện.
+
+`GetSource` với `FUNC` không cần `parent` nữa: thiếu thì server tự tra function
+group từ `TFDIR`.
 
 `RunQuery` chạy Open SQL **SELECT** và trả bảng kết quả; `GetTableContents` dựng
 câu SELECT giúp bạn. Không cần `allow_write` vì **chính SAP** từ chối lệnh ghi ở
@@ -319,8 +358,9 @@ trong khi debugger thật không bắt được gì.
 ## Trạng thái
 
 P1, nhóm D (debugger, gồm cả `RunReport`) và nhóm P (dump + trace) hoàn tất —
-50 tool ở chế độ focused / 66 ở expert, 590 unit test, 44 integration test (đã
-chạy xanh trên NetWeaver 758). Phần còn lại của P2–P5 (DDIC/i18n, abapGit,
+52 tool ở chế độ focused / 68 ở expert, 613 unit test, 47 integration test (44
+đã chạy xanh trên NetWeaver 758; 3 test của `GetTableStructure`,
+`FindExitRegistrations` và tra function group chưa chạy trên hệ thật). Phần còn lại của P2–P5 (DDIC/i18n, abapGit,
 ABAP helper) chưa làm.
 
 ## Giới hạn đã biết

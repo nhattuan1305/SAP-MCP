@@ -1,7 +1,9 @@
 # src/sap_mcp/tools/_registry.py
 """Ngữ cảnh dùng chung cho tool + cổng lọc theo mode/group (mô hình vsp)."""
+import dataclasses
 import functools
 import inspect
+import re
 from dataclasses import dataclass
 from typing import Callable
 
@@ -125,12 +127,32 @@ def require_debug(system: System) -> str | None:
 
 
 def resolve_system(ctx: ToolContext, name: str) -> System | str:
-    """System đã cấu hình, hoặc câu lỗi liệt kê các tên hợp lệ."""
+    """System đã cấu hình, hoặc câu lỗi liệt kê các tên hợp lệ.
+
+    Nhận thêm hậu tố đổi client/ngôn ngữ cho riêng lời gọi đó:
+    'NDK:410', 'NDK:EN', 'NDK:410:EN'. Hệ dẫn xuất mang tên đầy đủ
+    ('NDK:410') nên có session, lock handle và cache feature riêng —
+    không lẫn với hệ gốc.
+    """
+    base, *suffix = (name or "").split(":")
     try:
-        return ctx.registry.get(name)
+        system = ctx.registry.get(base)
     except KeyError:
         known = ", ".join(s.name for s in ctx.registry.list()) or "(chưa có hệ nào)"
-        return f"Error: không biết hệ {name!r}. Đã cấu hình: {known}"
+        return f"Error: không biết hệ {base!r}. Đã cấu hình: {known}"
+    if not suffix:
+        return system
+    changes = {"name": name}
+    for part in suffix:
+        if re.fullmatch(r"\d{3}", part):
+            changes["client"] = part
+        elif re.fullmatch(r"[A-Za-z]{2}", part):
+            changes["language"] = part.upper()
+        else:
+            return (f"Error: hậu tố {part!r} trong {name!r} không hợp lệ. "
+                    f"Dạng đúng: HỆ:CLIENT, HỆ:NGÔN_NGỮ hoặc HỆ:CLIENT:NGÔN_NGỮ "
+                    f"(vd. {base}:410, {base}:EN, {base}:410:EN)")
+    return dataclasses.replace(system, **changes)
 
 
 def guard(system_name: str, fn: Callable[[], str]) -> str:

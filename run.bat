@@ -3,7 +3,7 @@ rem ============================================================
 rem  SAP-MCP - khoi dong MCP server + web admin
 rem
 rem  Cach dung:
-rem      run.bat                 cong 8766, che do focused (26 tool)
+rem      run.bat                 cong 8766, che do focused (52 tool)
 rem      run.bat 8767            doi cong
 rem      run.bat 8767 expert     doi cong + bat het 41 tool
 rem

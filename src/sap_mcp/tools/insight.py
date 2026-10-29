@@ -5,9 +5,17 @@ Không thuộc nhóm nào nên luôn được bật — chúng chỉ ĐỌC, và
 làm nhiều nhất khi lần theo một vấn đề: "dữ liệu thật đang ra sao" và "chỗ này
 định nghĩa ở đâu / còn ai dùng".
 """
-from ..adt import navigate, query
+from ..adt import ddic, exits, navigate, query
 from . import format as fmt
 from ._registry import ToolContext, call
+
+# SAP's own message never suggests the right name, and is in the logon language.
+_QUERY_HINT = ("\n(Gợi ý: chưa chắc tên bảng/cột thì gọi GetTableStructure. "
+               "Lỗi bằng tiếng khác thì gọi lại với hệ 'HỆ:EN'.)")
+
+
+def _hinted(out: str) -> str:
+    return out + _QUERY_HINT if out.startswith("Error") else out
 
 
 def register(mcp, ctx: ToolContext, tool) -> None:
@@ -22,10 +30,38 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
         Dùng cú pháp Open SQL của SAP, không phải SQL gốc của CSDL. Ví dụ:
         SELECT bukrs, butxt FROM t001 WHERE land1 = 'DE'
+
+        Chưa chắc tên cột thì gọi GetTableStructure trước. SAP từ chối:
+        literal xuống dòng, một cột/alias xuất hiện hai lần trong SELECT.
+        Tối đa 500 dòng — cần đếm thì dùng COUNT( * ) / GROUP BY.
+        Dữ liệu đi theo client: hệ 'NDK:410' đọc client 410 của hệ NDK.
         """
-        return call(ctx, system, lambda s: fmt.table_data(
+        return _hinted(call(ctx, system, lambda s: fmt.table_data(
             query.run_query(s, sql, max_rows),
-            f", tăng max_rows (trần {query.MAX_ROWS})"))
+            f", tăng max_rows (trần {query.MAX_ROWS})")))
+
+    @tool("GetTableStructure")
+    def get_table_structure(system: str, table: str) -> str:
+        """Cột của một bảng/structure DDIC: khoá, kiểu, độ dài, data element,
+        check table, mô tả (ưu tiên tiếng Anh). Cho biết bảng có theo client
+        hay không. Gọi trước RunQuery để khỏi đoán tên cột.
+        """
+        return call(ctx, system, lambda s: fmt.table_structure(
+            ddic.table_structure(s, table), system))
+
+    @tool("FindExitRegistrations")
+    def find_exit_registrations(system: str, name: str,
+                                max_rows: int = query.DEFAULT_ROWS) -> str:
+        """Một tên đang được đăng ký làm BTE / BAdI / customer exit ở đâu.
+
+        Where-used (FindReferences) KHÔNG thấy các chỗ gọi động này. name có
+        thể là function module, class, BTE event/process, BAdI definition
+        hoặc implementation, enhancement — tool hỏi cả hai chiều trong
+        TBE31/32/34, TPS31/32/34, SXC_EXIT, SXC_CLASS, ENHOBJ, MODSAP, MODACT.
+        Nhận '*' làm ký tự đại diện, ví dụ 'Z_FI_*'.
+        """
+        return call(ctx, system, lambda s: fmt.registrations(
+            exits.registrations(s, name, max_rows), name))
 
     @tool("GetTableContents")
     def get_table_contents(system: str, table: str,
@@ -36,9 +72,9 @@ def register(mcp, ctx: ToolContext, tool) -> None:
         where nhận mệnh đề Open SQL không có từ khoá WHERE, ví dụ
         "land1 = 'DE'". columns là danh sách cách nhau dấu phẩy, mặc định là *.
         """
-        return call(ctx, system, lambda s: fmt.table_data(
+        return _hinted(call(ctx, system, lambda s: fmt.table_data(
             query.table_contents(s, table, max_rows, where, columns),
-            f", tăng max_rows (trần {query.MAX_ROWS})"))
+            f", tăng max_rows (trần {query.MAX_ROWS})")))
 
     @tool("FindDefinition")
     def find_definition(system: str, object_type: str, name: str,
@@ -63,6 +99,9 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
         SAP trả về cả nút gom nhóm (package, function group) để dựng cây; chỉ
         những mục có thông tin sử dụng mới được tính là chỗ dùng thật.
+
+        Chỉ thấy lời gọi tĩnh. Không ai gọi mà code vẫn chạy (BTE, BAdI,
+        customer exit, CALL FUNCTION (biến)) → FindExitRegistrations.
         """
         return call(ctx, system, lambda s: fmt.references(
             navigate.find_references(s, object_type, name)))

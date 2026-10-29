@@ -11,6 +11,8 @@ def register(mcp, ctx: ToolContext, tool) -> None:
         """Tìm object ABAP theo tên/wildcard, ví dụ 'ZCL_ORDER*'.
 
         Transaction (TRAN) kèm luôn tên program nó gọi, nếu đọc được TSTC.
+        Mỗi dòng có uri trong [ ]: đưa thẳng vào GetSource(uri=...) hoặc
+        GrepObjects để đọc tiếp, không cần biết loại object.
         """
         return call(ctx, system, lambda s: fmt.objects(
             search_mod.search_objects(s, query, max_results)))

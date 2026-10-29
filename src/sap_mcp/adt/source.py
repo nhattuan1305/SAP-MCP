@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from ..transport.errors import AdtError
 from ..transport.session import AdtSession
-from . import uri
+from . import query, uri
 from .xmlutil import attrs, iter_named, localname, parse
 
 # Số dòng lấy mỗi bên khi cắt cửa sổ quanh một ký hiệu.
@@ -77,9 +77,25 @@ def _path(object_type: str, name: str, parent: str | None,
     return uri.source_path(object_type, name, parent)
 
 
+def function_group_of(session: AdtSession, function: str) -> str:
+    """Function group chứa một function module, tra từ TFDIR."""
+    fm = (function or "").strip().upper().replace("'", "''")
+    rows = query.run_query(
+        session, f"SELECT pname FROM tfdir WHERE funcname = '{fm}'", 1)["rows"]
+    if not rows or not rows[0][0]:
+        raise ValueError(f"không thấy function module {function!r} trong TFDIR")
+    # Main program is SAPL<group>, or /NS/SAPL<group> for namespaced groups.
+    return rows[0][0].replace("SAPL", "", 1)
+
+
 def get_source(session: AdtSession, object_type: str, name: str,
                parent: str | None = None, include: str | None = None) -> str:
-    """Source của một object. include chỉ dùng cho CLAS."""
+    """Source của một object. include chỉ dùng cho CLAS.
+
+    FUNC không có parent thì tự tra function group từ TFDIR.
+    """
+    if not parent and uri.kind(object_type).code == "FUNC":
+        parent = function_group_of(session, name)
     path = _path(object_type, name, parent, include)
     action = f"đọc {uri.kind(object_type).code} {name.upper()}"
     return session.get(path, accept="text/plain", action=action).text

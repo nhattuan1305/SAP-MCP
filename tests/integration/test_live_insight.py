@@ -91,3 +91,34 @@ def test_find_references_of_our_own_class(session):
     assert out["own_components"] > 0, (
         "hệ này phải trả về thành phần của chính class — nếu không, test đang "
         "kiểm một ca không tồn tại")
+
+
+def test_table_structure_reads_real_ddic(session):
+    """Tên cột DD03L/DD0xT và cú pháp IN ( … ) chỉ kiểm được trên hệ thật."""
+    from sap_mcp.adt import ddic
+
+    t = ddic.table_structure(session, "T001")
+    names = [r[0] for r in t["rows"]]
+    assert names[:2] == ["MANDT", "BUKRS"], names[:5]
+    assert t["client_dependent"] is True
+    assert t["description"], "không đọc được mô tả bảng (DD02T)"
+    bukrs = next(r for r in t["rows"] if r[0] == "BUKRS")
+    assert bukrs[1] == "X" and bukrs[2] == "CHAR" and bukrs[3] == "4"
+    assert bukrs[7], "không đọc được mô tả cột (DD04T)"
+    assert ddic.table_structure(session, "TRDIR")["client_dependent"] is False
+
+
+def test_exit_registrations_reads_every_table(session):
+    """Mỗi bảng trong exits.SOURCES phải tồn tại và có đúng tên cột — lỗi
+    ở đây nghĩa là sửa SOURCES, không phải bỏ qua."""
+    from sap_mcp.adt import exits
+
+    hits = exits.registrations(session, "ZZ_MCP_KHONG_CO_*")
+    failed = {h["table"]: h["error"] for h in hits if "error" in h}
+    assert not failed, failed
+
+
+def test_function_group_lookup(session):
+    from sap_mcp.adt import source
+
+    assert source.function_group_of(session, "RFC_READ_TABLE") == "SDTX"

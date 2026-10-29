@@ -131,8 +131,9 @@ def test_schema_of_a_real_tool_survives_the_wrapper(tmp_path):
     tool = next(t for t in mcp._tool_manager.list_tools()
                 if t.name == "GetSource")
     props = tool.parameters["properties"]
-    assert {"system", "object_type", "name", "around", "from_line"} <= set(props)
-    assert tool.parameters["required"] == ["system", "object_type", "name"]
+    assert {"system", "object_type", "name", "around", "from_line", "uri"} <= set(props)
+    # object_type/name are optional since uri= alone is enough
+    assert tool.parameters["required"] == ["system"]
     assert "object_type" in tool.description
 
 

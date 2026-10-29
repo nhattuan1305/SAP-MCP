@@ -11,6 +11,9 @@ def systems(rows: list[System]) -> str:
         write = "bật" if s.allow_write else "tắt"
         lines.append(f"- {s.name}: {s.url} (client {s.client}, "
                      f"ngôn ngữ {s.language}, ghi: {write})")
+    lines.append("Đổi client/ngôn ngữ cho một lời gọi bằng hậu tố tên hệ: "
+                 "'HỆ:410', 'HỆ:EN', 'HỆ:410:EN'. Dữ liệu nghiệp vụ (chứng từ, "
+                 "BTE, customizing) đi theo client — sai client là ra dữ liệu khác.")
     return "\n".join(lines)
 
 
@@ -378,6 +381,41 @@ def table_data(result: dict, limit_note: str = "") -> str:
                  f" — {result.get('seconds', 0):.3f}s")
     if result.get("truncated"):
         lines.append(f"(còn nữa{limit_note})")
+    return "\n".join(lines)
+
+
+def table_structure(t: dict, system: str) -> str:
+    desc = f" — {t['description']}" if t.get("description") else ""
+    if t.get("client_dependent"):
+        scope = (f"Theo client: CÓ. Dữ liệu khác nhau giữa các client; hệ "
+                 f"{system!r} đọc client đã cấu hình; đổi client bằng tên hệ "
+                 f"dạng '{system.split(':')[0]}:CLIENT'.")
+    else:
+        scope = "Theo client: không (dùng chung mọi client)."
+    body = table_data({"columns": t["columns"], "rows": t["rows"],
+                       "total": len(t["rows"])})
+    body = body.split("\n\n")[0]    # drop the "N/N dòng — 0.000s" query footer
+    return f"Bảng {t['name']}{desc}\n{scope}\n\n{body}"
+
+
+def registrations(hits: list[dict], name: str) -> str:
+    found = [h for h in hits if h.get("rows")]
+    empty = [h["table"] for h in hits if "error" not in h and not h.get("rows")]
+    failed = [h for h in hits if "error" in h]
+    lines = [f"Đăng ký của {name.upper()}:" if found
+             else f"Không thấy {name.upper()} ở bảng đăng ký nào."]
+    for h in found:
+        lines.append(f"\n## {h['table']} — {h['label']}")
+        lines.append(table_data(h, ", tăng max_rows"))
+    if empty:
+        lines.append(f"\nKhông có trong: {', '.join(empty)}")
+    for h in failed:
+        lines.append(f"Không đọc được {h['table']}: {h['error']}")
+    lines.append("\nBTE (TBE*/TPS*) và customizing đi theo client. "
+                 "Muốn xem client khác thì gọi lại với 'HỆ:CLIENT'.")
+    lines.append("BTE đăng ký rồi mà không chạy: kiểm tra application còn bật "
+                 "trong TBE11, rồi đặt breakpoint ở OPEN_FI_PERFORM_<số>_E "
+                 "(P/S) hoặc OPEN_FI_PERFORM_<số>_P (process).")
     return "\n".join(lines)
 
 

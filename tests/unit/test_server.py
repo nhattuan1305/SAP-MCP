@@ -29,10 +29,10 @@ async def tool_names(mcp) -> set[str]:
 
 
 @pytest.mark.anyio
-async def test_focused_mode_registers_50_tools(tmp_path):
-    """26 P1 + 4 lõi (dữ liệu, điều hướng) + 13 nhóm D + 7 nhóm P = 50."""
+async def test_focused_mode_registers_52_tools(tmp_path):
+    """26 P1 + 6 lõi (dữ liệu, DDIC, exit, điều hướng) + 13 nhóm D + 7 nhóm P = 52."""
     names = await tool_names(build(tmp_path))
-    assert len(names) == 50
+    assert len(names) == 52
     assert "GetSource" in names and "ImportFromFile" in names
     assert "RunReport" in names
     assert "DeleteObject" not in names
@@ -40,10 +40,10 @@ async def test_focused_mode_registers_50_tools(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_expert_mode_registers_66_tools(tmp_path):
-    """41 P1 + 4 lõi (dữ liệu, điều hướng) + 13 nhóm D + 8 nhóm P = 66."""
+async def test_expert_mode_registers_68_tools(tmp_path):
+    """41 P1 + 6 lõi (dữ liệu, DDIC, exit, điều hướng) + 13 nhóm D + 8 nhóm P = 68."""
     names = await tool_names(build(tmp_path, mode="expert"))
-    assert len(names) == 66
+    assert len(names) == 68
     assert "DeleteObject" in names and "GetClass" in names
     assert "GrepPackage" in names and "DeleteTransport" in names
 
@@ -69,7 +69,7 @@ async def test_core_tools_survive_every_disabled_group(tmp_path):
     names = await tool_names(build(tmp_path, mode="expert",
                                    disabled="C,T,G,GC,R,I,D,H,P,5,U,X,N"))
     assert "GetSource" in names and "WriteSource" in names
-    assert len(names) == 40
+    assert len(names) == 42
 
 
 @pytest.mark.anyio
@@ -88,8 +88,8 @@ async def test_disabling_group_d_removes_every_debug_tool(tmp_path):
 @pytest.mark.anyio
 async def test_group_d_does_not_disturb_the_core_count(tmp_path):
     """Tắt D phải trả về đúng bộ tool của P1, không thừa không thiếu."""
-    assert len(await tool_names(build(tmp_path, disabled="D,P"))) == 30
-    assert len(await tool_names(build(tmp_path, mode="expert", disabled="D,P"))) == 45
+    assert len(await tool_names(build(tmp_path, disabled="D,P"))) == 32
+    assert len(await tool_names(build(tmp_path, mode="expert", disabled="D,P"))) == 47
 
 
 def test_server_exposes_the_debug_manager_for_shutdown(tmp_path):
@@ -170,3 +170,17 @@ def test_editing_a_system_keeps_fields_the_form_does_not_send(tmp_path):
     assert after.timeout == 90
     assert after.debug_timeout == 7200
     assert after.password == "bimat", "password trống = giữ nguyên"
+
+
+@pytest.mark.anyio
+async def test_server_instructions_only_name_real_tools(tmp_path):
+    """Instructions go to every agent session; a renamed tool left in them
+    sends the agent after something that does not exist."""
+    import re
+
+    from sap_mcp.server import INSTRUCTIONS
+
+    mcp = build(tmp_path, mode="expert")
+    assert mcp.instructions == INSTRUCTIONS
+    named = set(re.findall(r"\b[A-Z][a-z]+(?:[A-Z][a-z]+)+\b", INSTRUCTIONS))
+    assert named and named <= await tool_names(mcp), named - await tool_names(mcp)

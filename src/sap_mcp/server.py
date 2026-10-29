@@ -30,6 +30,32 @@ PUBLIC_FIELDS = ("name", "url", "client", "language", "username",
                  "timeout", "debug_timeout", "debug_listen_seconds")
 
 
+# Sent to the client once per session (MCP server instructions): the workflow
+# an agent would otherwise rediscover by trial and error, one failed call at a time.
+INSTRUCTIONS = """\
+SAP-MCP: đọc/ghi hệ SAP on-premise qua ADT.
+
+Bắt đầu: ListSystems → biết tên hệ, client, ngôn ngữ.
+
+Tham số `system` nhận hậu tố cho riêng lời gọi đó: 'NDK:410' (client 410),
+'NDK:EN' (thông báo lỗi tiếng Anh), 'NDK:410:EN'. Chứng từ, BTE, customizing
+đi theo client — người dùng nói "NDK-410" thì dùng 'NDK:410'.
+
+Quy trình hay dùng:
+- Không biết loại object: SearchObject('TÊN*') → lấy uri → GetSource(uri=...).
+- Trước khi viết SQL: GetTableStructure(bảng) để có tên cột đúng → RunQuery.
+- Ai gọi object này: FindReferences. Không thấy ai gọi mà code vẫn chạy
+  → có thể gọi động: FindExitRegistrations (BTE, BAdI, customer exit).
+- Lỗi chương trình: ListDumps → GetDump.
+
+Khi gặp lỗi:
+- 'Unknown column' / bảng không có → GetTableStructure, SearchObject.
+- Lỗi bằng tiếng Nhật/Đức → gọi lại với 'HỆ:EN'.
+- RunQuery tối đa 500 dòng → thu hẹp WHERE hoặc COUNT( * ) / GROUP BY.
+- Kết quả rỗng nhưng lẽ ra phải có → kiểm tra client trước khi kết luận.
+"""
+
+
 def _public(system: System) -> dict:
     """Cấu hình hệ để hiển thị — không bao giờ trả password."""
     return {f: getattr(system, f) for f in PUBLIC_FIELDS}
@@ -38,7 +64,7 @@ def _public(system: System) -> dict:
 def build_server(registry: SystemRegistry, pool: SessionPool,
                  mode: str | None = None,
                  disabled: str | None = None) -> FastMCP:
-    mcp = FastMCP("sap-mcp", host="127.0.0.1")
+    mcp = FastMCP("sap-mcp", host="127.0.0.1", instructions=INSTRUCTIONS)
     ctx = ToolContext(registry=registry, pool=pool, caps=Capabilities())
     mcp.context = ctx  # type: ignore[attr-defined]
 

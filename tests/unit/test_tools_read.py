@@ -79,10 +79,37 @@ def test_narrow_wrappers_delegate_to_get_source(tmp_path):
     assert seen["path"] == "/sap/bc/adt/oo/classes/ZCL_A/source/main"
 
 
-def test_get_function_needs_function_group(tmp_path):
-    mcp = build(read, lambda r: httpx.Response(200, text="x"), tmp_path)
-    out = mcp.fns["GetFunction"]("DEV", "z_fm", "")
-    assert out.startswith("Error:") and "function_group" in out
+def _tfdir(pname):
+    cell = f"<dp:data>{pname}</dp:data>" if pname else ""
+    return (f'<dp:tableData xmlns:dp="http://www.sap.com/adt/dataPreview">'
+            f'<dp:totalRows>{1 if pname else 0}</dp:totalRows><dp:columns>'
+            f'<dp:metadata dp:name="PNAME"/><dp:dataSet>{cell}</dp:dataSet>'
+            f'</dp:columns></dp:tableData>')
+
+
+def test_get_function_looks_up_group_from_tfdir(tmp_path):
+    seen = {}
+
+    def handler(r):
+        if r.url.path.endswith("/datapreview/freestyle"):
+            seen["sql"] = r.content.decode()
+            return httpx.Response(200, text=_tfdir("SAPLZ_FI_009"))
+        seen["path"] = r.url.path
+        return httpx.Response(200, text="FUNCTION z_fm.")
+
+    mcp = build(read, handler, tmp_path)
+    assert mcp.fns["GetFunction"]("DEV", "z_fm", "") == "FUNCTION z_fm."
+    assert "funcname = 'Z_FM'" in seen["sql"]
+    assert seen["path"] == ("/sap/bc/adt/functions/groups/Z_FI_009"
+                            "/fmodules/Z_FM/source/main")
+
+
+def test_get_function_reports_unknown_function(tmp_path):
+    def handler(r):
+        return httpx.Response(200, text=_tfdir(""))
+
+    out = build(read, handler, tmp_path).fns["GetFunction"]("DEV", "z_nope", "")
+    assert out.startswith("Error:") and "TFDIR" in out
 
 
 def test_get_source_tool_reports_unknown_system(tmp_path):
@@ -202,3 +229,22 @@ def test_get_package_stays_silent_when_nothing_was_cut(tmp_path):
 
     mcp = build(read, handler, tmp_path)
     assert "dừng ở" not in mcp.fns["GetPackage"]("DEV", "ZSMALL")
+
+
+def test_get_source_reads_by_uri_from_search(tmp_path):
+    seen = {}
+
+    def handler(r):
+        seen["path"] = r.url.path
+        return httpx.Response(200, text="* include")
+
+    mcp = build(read, handler, tmp_path)
+    out = mcp.fns["GetSource"]("DEV", uri="/sap/bc/adt/programs/includes/lz_fi_009f01")
+    assert out == "* include"
+    assert seen["path"] == "/sap/bc/adt/programs/includes/lz_fi_009f01/source/main"
+
+
+def test_get_source_needs_uri_or_type_and_name(tmp_path):
+    mcp = build(read, lambda r: httpx.Response(200, text="x"), tmp_path)
+    out = mcp.fns["GetSource"]("DEV", name="ZX")
+    assert out.startswith("Error:") and "uri" in out

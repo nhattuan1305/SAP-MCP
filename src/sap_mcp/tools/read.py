@@ -7,15 +7,20 @@ from ._registry import ToolContext, call
 
 def register(mcp, ctx: ToolContext, tool) -> None:
     @tool("GetSource")
-    def get_source(system: str, object_type: str, name: str,
+    def get_source(system: str, object_type: str = "", name: str = "",
                    parent: str | None = None,
                    include: str | None = None,
                    around: str = "", from_line: int = 0, to_line: int = 0,
-                   context: int = source_mod.DEFAULT_CONTEXT) -> str:
+                   context: int = source_mod.DEFAULT_CONTEXT,
+                   uri: str = "") -> str:
         """Đọc source ABAP của bất kỳ object type nào.
 
+        Cách nhanh nhất: SearchObject trả về uri trong [ ], đưa thẳng vào
+        uri=... — không cần biết object_type hay function group.
+
         object_type: PROG/CLAS/INTF/INCL/FUGR/FUNC/DDLS/DDLX/BDEF/SRVD/TABL/VIEW/STRU/ENHO.
-        FUNC bắt buộc có parent (tên function group).
+        FUNC: parent là tên function group; bỏ trống thì server tự tra TFDIR.
+        Không biết loại object thì SearchObject trước.
         ENHO chỉ đọc được enhancement implementation dạng source code (hook),
         không đọc được BAdI implementation.
         include chỉ dùng cho CLAS: definitions|implementations|macros|testclasses.
@@ -31,7 +36,13 @@ def register(mcp, ctx: ToolContext, tool) -> None:
         xoá mất phần còn lại.
         """
         def run(s):
-            text = source_mod.get_source(s, object_type, name, parent, include)
+            if uri:
+                text = source_mod.get_by_uri(s, uri)
+            elif object_type and name:
+                text = source_mod.get_source(s, object_type, name, parent,
+                                             include)
+            else:
+                raise ValueError("cần uri, hoặc cả object_type lẫn name")
             return source_mod.window(text, from_line, to_line, around,
                                      context=context)
         return call(ctx, system, run)
@@ -106,8 +117,8 @@ def register(mcp, ctx: ToolContext, tool) -> None:
                     lambda s: source_mod.get_source(s, "INCL", name))
 
     @tool("GetFunction", expert=True)
-    def get_function(system: str, name: str, function_group: str) -> str:
-        """Đọc source một function module (cần tên function group)."""
+    def get_function(system: str, name: str, function_group: str = "") -> str:
+        """Đọc source một function module (bỏ trống group thì tự tra)."""
         return call(ctx, system, lambda s: source_mod.get_source(
             s, "FUNC", name, function_group))
 
