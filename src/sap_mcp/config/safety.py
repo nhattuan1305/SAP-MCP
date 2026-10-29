@@ -43,15 +43,20 @@ def is_local_package(package: str) -> bool:
 
 def write_disabled_message(system: System) -> str:
     """Câu từ chối duy nhất khi hệ tắt ghi — dùng chung để hai nơi không lệch nhau."""
-    return (f"Error: hệ {system.name!r} đang tắt ghi "
-            f"(đặt allow_write=true trong systems.json)")
+    return (f"Error: writing is disabled on system {system.name!r} "
+            f"(set allow_write=true in systems.json)")
+
+
+def delete_disabled_message(system: System) -> str:
+    return (f"Error: deleting is disabled on system {system.name!r} "
+            f"(set allow_delete=true in systems.json or in the web admin)")
 
 
 def debug_disabled_message(system: System) -> str:
     """Câu từ chối duy nhất khi hệ tắt debugger."""
-    return (f"Error: hệ {system.name!r} đang tắt debugger "
-            f"(đặt allow_debug=true trong systems.json). Nhóm D thực thi được "
-            f"ABAP tuỳ ý nên mặc định tắt.")
+    return (f"Error: the debugger is disabled on system {system.name!r} "
+            f"(set allow_debug=true in systems.json). Group D tools can run "
+            f"arbitrary ABAP, so they are disabled by default.")
 
 
 def _is_sap_reserved_namespace(name: str) -> bool:
@@ -78,35 +83,36 @@ def check_write(system: System, package: str, object_name: str,
 
     name = (object_name or "").strip()
     if not name:
-        return "Error: thiếu tên object"
+        return "Error: object name is missing"
     if _is_sap_reserved_namespace(name):
-        return (f"Error: {name!r} nằm trong namespace SAP giữ riêng — "
-                f"server này không bao giờ sửa object của SAP")
+        return (f"Error: {name!r} is in an SAP-reserved namespace — "
+                f"this server never modifies SAP objects")
     if not _CUSTOM_NS.match(name):
-        return (f"Error: {name!r} nằm trong namespace SAP chuẩn — "
-                f"server này không bao giờ sửa object SAP standard")
+        return (f"Error: {name!r} is in the SAP standard namespace — "
+                f"this server never modifies SAP standard objects")
     if not _VALID_NAME.match(name):
-        return f"Error: {name!r} không phải tên object ABAP hợp lệ"
+        return f"Error: {name!r} is not a valid ABAP object name"
 
     pkg = (package or "").strip().upper()
     if not pkg:
-        return "Error: không xác định được package đích"
+        return "Error: could not determine the target package"
     patterns = system.write_packages or DEFAULT_WRITE_PACKAGES
     # patterns là các glob fnmatch, không phải tiền tố: ["Z"] chỉ khớp đúng
     # tên "Z", hầu như luôn phải viết ["Z*"] để khớp mọi package bắt đầu bằng Z.
     if not any(fnmatch.fnmatch(pkg, p.upper()) for p in patterns):
-        return f"Error: package {pkg!r} không nằm trong write_packages {patterns}"
+        return f"Error: package {pkg!r} is not in write_packages {patterns}"
 
     if system.write_objects is not None:
         upper = name.upper()
         if not any(fnmatch.fnmatch(upper, p.upper())
                    for p in system.write_objects):
-            return (f"Error: object {name!r} không nằm trong write_objects "
+            return (f"Error: object {name!r} is not in write_objects "
                     f"{system.write_objects}")
 
     if (enforce_transport and system.require_transport
             and not is_local_package(pkg) and not (transport or "").strip()):
-        return (f"Error: package {pkg} là transportable — bắt buộc truyền tham số "
-                f"transport (dùng list_transports hoặc create_transport để lấy số TR)")
+        return (f"Error: package {pkg} is transportable — the transport parameter "
+                f"is required (use ListTransports or CreateTransport to get a "
+                f"request number)")
 
     return None

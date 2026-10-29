@@ -61,10 +61,10 @@ def test_cts_registers_five_tools_in_expert_mode(tmp_path):
                             "ReleaseTransport", "DeleteTransport"}
 
 
-def test_cts_focused_mode_keeps_only_list(tmp_path):
+def test_cts_focused_mode_keeps_list_and_create(tmp_path):
     mcp = build(cts, lambda r: httpx.Response(200, content=DISCOVERY), tmp_path,
                 mode="focused")
-    assert set(mcp.fns) == {"ListTransports"}
+    assert set(mcp.fns) == {"ListTransports", "CreateTransport"}
 
 
 def test_cts_group_disabled_registers_nothing(tmp_path):
@@ -95,6 +95,35 @@ def test_list_transports_reports_missing_cts_collection(tmp_path):
 def test_create_transport_requires_allow_write(tmp_path):
     mcp = build(cts, lambda r: httpx.Response(200, content=DISCOVERY), tmp_path)
     assert "allow_write" in mcp.fns["CreateTransport"]("DEV", "Thử")
+
+
+def test_delete_transport_requires_allow_delete(tmp_path):
+    """allow_write alone must not let the agent delete: allow_delete is the
+    switch users turn off to mean "no deleting"."""
+    seen = []
+
+    def handler(request):
+        seen.append(request.method)
+        return httpx.Response(200, content=DISCOVERY)
+
+    mcp = build(cts, handler, tmp_path, allow_write=True)
+    out = mcp.fns["DeleteTransport"]("DEV", "DEVK900123")
+    assert "allow_delete" in out
+    assert "DELETE" not in seen
+
+
+def test_create_transport_refused_when_only_local_packages_are_writable(tmp_path):
+    calls = []
+
+    def handler(request):
+        calls.append(request.method)
+        return httpx.Response(200, content=DISCOVERY)
+
+    mcp = build(cts, handler, tmp_path, allow_write=True,
+                write_packages=["$TMP", "$Z*"])
+    out = mcp.fns["CreateTransport"]("DEV", "Thử")
+    assert out.startswith("Error:") and "local packages" in out
+    assert "POST" not in calls
 
 
 def test_pretty_print_returns_formatted_source(tmp_path):
@@ -129,10 +158,62 @@ def test_export_to_file_writes_file(tmp_path):
 def test_import_from_file_reports_missing_file(tmp_path):
     mcp = build(workflow, lambda r: httpx.Response(200), tmp_path)
     out = mcp.fns["ImportFromFile"]("DEV", str(tmp_path / "khong_co.prog.abap"))
-    assert out.startswith("Error:") and "không thấy file" in out
+    assert out.startswith("Error:") and "not found" in out and "khong_co.prog.abap" in out
 
 
 def test_clone_object_blocked_without_allow_write(tmp_path):
     mcp = build(workflow, lambda r: httpx.Response(200, text="x"), tmp_path)
     out = mcp.fns["CloneObject"]("DEV", "CLAS", "zcl_a", "zcl_b", "$TMP")
     assert "allow_write" in out
+
+
+def pretty_handler(check, seen=None):
+    def handler(request):
+        if request.headers.get("x-csrf-token") == "fetch":
+            return httpx.Response(200, headers={"x-csrf-token": "T"})
+        if request.url.path.endswith("/checkruns"):
+            if seen is not None:
+                seen.append(request.content.decode())
+            return httpx.Response(200, content=check)
+        return httpx.Response(200, text="DATA LV TYPE I.\r\nFOO BAR.")
+    return handler
+
+
+CHECK_ERR = (b'<chkrun:checkRunReports xmlns:chkrun="http://www.sap.com/adt/checkrun">'
+             b'<chkrun:checkMessage chkrun:type="E" chkrun:shortText="FOO is unknown"'
+             b' chkrun:uri="/x#start=3,0"/></chkrun:checkRunReports>')
+
+
+def test_pretty_print_warns_about_syntax_errors(tmp_path):
+    import base64
+    import re
+    seen = []
+    mcp = build(workflow, pretty_handler(CHECK_ERR, seen), tmp_path)
+    out = mcp.fns["PrettyPrint"]("DEV", "data lv type i.\nfoo bar.")
+    assert out.startswith("Warning: the source has syntax errors")
+    # A fragment is checked with a REPORT line in front; lines are shifted back.
+    assert "FOO is unknown (line 2)" in out
+    assert out.endswith("DATA LV TYPE I.\r\nFOO BAR.")
+    content = re.search(r"<chkrun:content>([^<]+)<", seen[0]).group(1)
+    assert base64.b64decode(content).decode().startswith("REPORT ")
+
+
+def test_pretty_print_checks_global_class_under_its_name(tmp_path):
+    seen = []
+    mcp = build(workflow, pretty_handler(b"<empty/>", seen), tmp_path)
+    out = mcp.fns["PrettyPrint"]("DEV", "CLASS zcl_a DEFINITION PUBLIC.\nENDCLASS.")
+    assert not out.startswith("Warning")
+    assert "/OO/CLASSES/ZCL_A" in seen[0].upper()
+
+
+def test_create_transport_refuses_an_empty_description(tmp_path):
+    calls = []
+
+    def handler(request):
+        calls.append(request.method)
+        return httpx.Response(200, content=DISCOVERY)
+
+    mcp = build(cts, handler, tmp_path, allow_write=True)
+    out = mcp.fns["CreateTransport"]("DEV", "  ")
+    assert out.startswith("Error:") and "description" in out
+    assert "POST" not in calls

@@ -9,8 +9,8 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from .config.capabilities import Capabilities
 from .config.registry import System, SystemRegistry
-from .tools import (admin, cts, debug, diagnostics, insight, read,
-                    search, workflow, write)
+from .tools import (admin, cts, ddic, debug, diagnostics, insight, read,
+                    search, texts, workflow, write)
 from .tools._registry import (ToolContext, make_gate, parse_disabled,
                               resolve_mode)
 from .transport.debug_pool import DebugSessionPool
@@ -22,43 +22,44 @@ WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
 # `debug` đứng ngoài vì register() của nó cần DebugSessionPool và trả về
 # DebugManager để server dọn lúc tắt.
 MODULES = (admin, read, search, write, workflow, cts, diagnostics,
-           insight)
+           insight, texts, ddic)
 
 PUBLIC_FIELDS = ("name", "url", "client", "language", "username",
                  "verify_ssl", "allow_write", "write_packages",
-                 "write_objects", "require_transport", "allow_debug",
+                 "write_objects", "require_transport", "allow_delete", "allow_debug",
                  "timeout", "debug_timeout", "debug_listen_seconds")
 
 
 # Sent to the client once per session (MCP server instructions): the workflow
 # an agent would otherwise rediscover by trial and error, one failed call at a time.
 INSTRUCTIONS = """\
-SAP-MCP: đọc/ghi hệ SAP on-premise qua ADT.
+SAP-MCP: read/write on-premise SAP systems via ADT.
 
-Bắt đầu: ListSystems → biết tên hệ, client, ngôn ngữ.
+Start with ListSystems to learn the system names, clients and languages.
 
-Tham số `system` nhận hậu tố cho riêng lời gọi đó: 'NDK:410' (client 410),
-'NDK:EN' (thông báo lỗi tiếng Anh), 'NDK:410:EN'. Chứng từ, BTE, customizing
-đi theo client — người dùng nói "NDK-410" thì dùng 'NDK:410'.
+The `system` parameter accepts a per-call suffix: 'DEV:200' (client 200),
+'DEV:EN' (English error messages), 'DEV:200:EN'. Documents, BTEs and
+customizing are client-dependent: if the user says "DEV-200", use 'DEV:200'.
 
-Quy trình hay dùng:
-- Không biết loại object: SearchObject('TÊN*') → lấy uri → GetSource(uri=...).
-- Trước khi viết SQL: GetTableStructure(bảng) để có tên cột đúng → RunQuery.
-- Ai gọi object này: FindReferences. Không thấy ai gọi mà code vẫn chạy
-  → có thể gọi động: FindExitRegistrations (BTE, BAdI, customer exit).
-- Lỗi chương trình: ListDumps → GetDump.
+Common workflows:
+- Unknown object type: SearchObject('NAME*') → take the uri → GetSource(uri=...).
+- Before writing SQL: GetTableStructure(table) to get the correct column names → RunQuery.
+- Who calls this object: FindReferences. If nothing calls it but the code still
+  runs → it may be called dynamically: FindExitRegistrations (BTE, BAdI, customer exit).
+- Program errors: ListDumps → GetDump.
 
-Khi gặp lỗi:
-- 'Unknown column' / bảng không có → GetTableStructure, SearchObject.
-- Lỗi bằng tiếng Nhật/Đức → gọi lại với 'HỆ:EN'.
-- RunQuery tối đa 500 dòng → thu hẹp WHERE hoặc COUNT( * ) / GROUP BY.
-- Kết quả rỗng nhưng lẽ ra phải có → kiểm tra client trước khi kết luận.
+When an error occurs:
+- 'Unknown column' / table not found → GetTableStructure, SearchObject.
+- Error in Japanese/German → call again with 'SYS:EN'.
+- RunQuery returns at most 500 rows → narrow the WHERE clause or use COUNT( * ) / GROUP BY.
+- Empty result where data is expected → check the client before concluding.
 """
 
 
 def _public(system: System) -> dict:
     """Cấu hình hệ để hiển thị — không bao giờ trả password."""
-    return {f: getattr(system, f) for f in PUBLIC_FIELDS}
+    return {**{f: getattr(system, f) for f in PUBLIC_FIELDS},
+            "has_password": bool(system.password)}
 
 
 def build_server(registry: SystemRegistry, pool: SessionPool,
@@ -81,7 +82,7 @@ def build_server(registry: SystemRegistry, pool: SessionPool,
     async def index(request: Request):
         path = os.path.join(WEB_DIR, "index.html")
         if not os.path.exists(path):
-            return PlainTextResponse("thiếu web/index.html", status_code=500)
+            return PlainTextResponse("web/index.html is missing", status_code=500)
         with open(path, encoding="utf-8") as f:
             return HTMLResponse(f.read())
 
@@ -91,10 +92,17 @@ def build_server(registry: SystemRegistry, pool: SessionPool,
 
     @mcp.custom_route("/api/systems", methods=["POST"])
     async def api_upsert(request: Request):
+        # Một trang web lạ có thể POST text/plain tới 127.0.0.1 mà không cần
+        # preflight CORS; bắt buộc JSON thì trình duyệt phải hỏi trước, và ta
+        # không bao giờ đồng ý — nên trang đó không tự bật allow_write được.
+        content_type = request.headers.get("content-type", "")
+        if content_type.split(";")[0].strip() != "application/json":
+            return JSONResponse({"error": "Content-Type must be application/json"},
+                                status_code=415)
         body = await request.json()
         name = (body.get("name") or "").strip()
         if not name or not (body.get("url") or "").strip():
-            return JSONResponse({"error": "name và url là bắt buộc"},
+            return JSONResponse({"error": "name and url are required"},
                                 status_code=400)
         try:
             existing = registry.get(name)
@@ -107,7 +115,11 @@ def build_server(registry: SystemRegistry, pool: SessionPool,
         # mọi trường, mà from_dict lấp chỗ thiếu bằng MẶC ĐỊNH. Không gộp thì
         # sửa mỗi cái URL cũng âm thầm tắt allow_debug và kéo timeout về 30.
         merged = {**existing.to_dict(), **body} if existing else body
-        registry.upsert(System.from_dict(name, merged))
+        try:
+            system = System.from_dict(name, merged)
+        except (TypeError, ValueError) as e:  # vd timeout không phải số
+            return JSONResponse({"error": str(e)}, status_code=400)
+        registry.upsert(system)
         pool.invalidate(name)
         ctx.caps.invalidate(name)
         return JSONResponse({"ok": True})
@@ -125,7 +137,7 @@ def build_server(registry: SystemRegistry, pool: SessionPool,
         try:
             system = registry.get(request.path_params["name"])
         except KeyError:
-            return JSONResponse({"error": "không biết hệ này"}, status_code=404)
+            return JSONResponse({"error": "unknown system"}, status_code=404)
         # probe() dùng httpx đồng bộ — đẩy sang worker thread.
         row = await anyio.to_thread.run_sync(admin.probe, ctx, system)
         from .tools import format as fmt

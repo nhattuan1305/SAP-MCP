@@ -55,12 +55,35 @@ def test_edit_source_replaces_and_activates(session, scratch_program):
     assert "'v2'" in source.get_source(session, "PROG", scratch_program)
 
 
+def test_new_program_with_syntax_errors_leaves_nothing(session, scratch_program):
+    body = f"REPORT {scratch_program.lower()}.\nWRITE x_undefined."
+    out = edit.write_source(session, "PROG", scratch_program, body,
+                            package="$TMP")
+    assert out.startswith("Error:") and "Nothing was left behind" in out, out
+    assert not crud.exists(session, "PROG", scratch_program)
+
+
+def test_new_class_with_errors_is_rolled_back(session):
+    name = "ZCL_MCP_ROLLBACK_PROBE"
+    body = (f"CLASS {name.lower()} DEFINITION PUBLIC CREATE PUBLIC.\n"
+            f"  PUBLIC SECTION.\n    METHODS m.\nENDCLASS.\n"
+            f"CLASS {name.lower()} IMPLEMENTATION.\n  METHOD m.\n"
+            f"    WRITE x_undefined.\n  ENDMETHOD.\nENDCLASS.")
+    try:
+        out = edit.write_source(session, "CLAS", name, body, package="$TMP")
+        assert out.startswith("Error:") and "Rolled back" in out, out
+        assert not crud.exists(session, "CLAS", name)
+    finally:
+        if crud.exists(session, "CLAS", name):
+            crud.delete(session, "CLAS", name)
+
+
 def test_syntax_errors_block_the_write(session, scratch_program):
     body = f"REPORT {scratch_program.lower()}.\nWRITE 'v1'."
     edit.write_source(session, "PROG", scratch_program, body, package="$TMP")
     out = edit.edit_source(session, "PROG", scratch_program,
                            "WRITE 'v1'.", "THIS IS NOT ABAP AT ALL.")
-    assert out.startswith("Error:") and "cú pháp" in out
+    assert out.startswith("Error:") and "syntax errors" in out
     assert "'v1'" in source.get_source(session, "PROG", scratch_program)
 
 
@@ -146,6 +169,21 @@ def test_transport_list_does_not_fail(session):
     if not Capabilities().has(session, "cts"):
         pytest.skip("hệ không có collection cts")
     assert isinstance(cts.list_transports(session), list)
+
+
+def test_transport_create_list_delete_roundtrip(session):
+    """Mock tests passed while the real create answered 406 and the real
+    list answered an empty tree; only a live round trip catches that."""
+    if not Capabilities().has(session, "cts"):
+        pytest.skip("hệ không có collection cts")
+    number = cts.create_transport(session, "SAP-MCP live test - auto deleted")
+    try:
+        assert number in {t["number"] for t in cts.list_transports(session)}
+        assert cts.get_transport(session, number)["owner"].upper() == \
+            session.system.username.upper()
+    finally:
+        cts.delete_transport(session, number)
+    assert number not in {t["number"] for t in cts.list_transports(session)}
 
 
 def test_delete_removes_object(session):

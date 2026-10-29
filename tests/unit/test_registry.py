@@ -142,6 +142,15 @@ def test_allow_debug_defaults_to_false():
     assert s.allow_debug is False
 
 
+def test_allow_delete_defaults_to_false_and_round_trips():
+    """Deleting is opt-in per system, even where writing is allowed."""
+    assert System.from_dict("DEV", {"url": "https://sap:44300",
+                                    "allow_write": True}).allow_delete is False
+    s = System.from_dict("DEV", {"url": "https://sap:44300", "allow_delete": True})
+    assert s.allow_delete is True
+    assert s.to_dict()["allow_delete"] is True
+
+
 def test_allow_debug_round_trips():
     s = System.from_dict("DEV", {"url": "https://sap:44300", "allow_debug": True})
     assert s.allow_debug is True

@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "sap-gui": {
+      "type": "http",
+      "url": "http://127.0.0.1:8766/mcp"
+    },
+    "sap-docs": {
+      "type": "http",
+      "url": "https://mcp-sap-docs.marianzeis.de/mcp"
+    },
+    "sap-abap": {
+      "type": "http",
+      "url": "https://mcp-abap.marianzeis.de/mcp"
+    },
+    "sap-ref": {
+      "type": "http",
+      "url": "https://ref.sapmcp.dpdns.org/mcp"
+    }
+  }
+}

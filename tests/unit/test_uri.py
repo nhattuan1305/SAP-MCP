@@ -58,7 +58,7 @@ def test_kind_carries_adt_type_and_content_type():
 
 def test_types_without_source_have_empty_source_path():
     assert uri.kind("DEVC").source_path == ""
-    with pytest.raises(ValueError, match="không có source"):
+    with pytest.raises(ValueError, match="has no directly readable source"):
         uri.source_path("DEVC", "$TMP")
 
 
@@ -103,11 +103,11 @@ def test_cds_alias_removed():
 
 
 def test_creatable_flags():
-    not_creatable = {"STRU", "VIEW", "MSAG", "TRAN", "ENHO"}
+    not_creatable = {"VIEW", "MSAG", "TRAN", "ENHO"}
     for code, k in uri.KINDS.items():
         expected = code not in not_creatable
         assert k.creatable is expected, (code, k.creatable)
-    for code in ("TABL", "DTEL", "DOMA"):
+    for code in ("TABL", "STRU", "DTEL", "DOMA"):
         assert uri.KINDS[code].creatable is True
 
 

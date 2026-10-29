@@ -124,7 +124,7 @@ def test_list_package_posts_nodestructure():
     objs = search.list_package(sess(handler), "zfi_core")
     assert objs == [{"type": "CLAS/OC", "name": "ZCL_A",
                      "uri": "/sap/bc/adt/oo/classes/zcl_a",
-                     "description": "Lớp A", "package": "ZFI_CORE"}]
+                     "description": "", "package": "ZFI_CORE"}]  # SAP shifts them
     assert "parent_type=DEVC%2FK" in seen["url"] or "parent_type=DEVC/K" in seen["url"]
     assert "parent_name=ZFI_CORE" in seen["url"]
 
@@ -354,3 +354,33 @@ def test_recursion_finishes_a_level_before_descending():
     objs = search.list_package(sess(handler), "zroot", recursive=True,
                                max_objects=2)
     assert [o["name"] for o in objs] == ["ZCHILD", "ZCL_A"]
+
+
+def missing(request):
+    """Empty nodestructure; the object's own URI answers 404."""
+    if csrf(request):
+        return httpx.Response(200, headers={"x-csrf-token": "T"})
+    if request.method == "POST":
+        return httpx.Response(200, content=b"")
+    return httpx.Response(404, text="does not exist")
+
+
+def test_missing_package_and_function_group_say_not_found():
+    with pytest.raises(ValueError, match="package ZZ_NOPE not found"):
+        search.list_package(sess(missing), "zz_nope")
+    with pytest.raises(ValueError, match="function group ZZ_NOPE not found"):
+        search.function_group(sess(missing), "zz_nope")
+
+
+def test_empty_but_existing_package_is_just_empty():
+    def handler(request):
+        if csrf(request):
+            return httpx.Response(200, headers={"x-csrf-token": "T"})
+        return httpx.Response(200, content=b"")
+    assert search.list_package(sess(handler), "ZEMPTY") == []
+
+
+def test_grep_package_reports_a_missing_package():
+    r = search.grep_package(sess(missing), "zz_nope", "x")
+    assert r["scanned"] == 0 and r["hits"] == []
+    assert r["failed"][0]["error"] == "package ZZ_NOPE not found"

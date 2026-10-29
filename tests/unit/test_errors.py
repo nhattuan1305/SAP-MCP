@@ -35,17 +35,17 @@ def test_parse_exception_tolerates_garbage():
 
 def test_describe_401():
     msg = describe(401, b"", "DEV", "đọc ZCL_A")
-    assert msg.startswith("Error:") and "xác thực" in msg and "DEV" in msg
+    assert msg.startswith("Error:") and "authentication failed" in msg and "DEV" in msg
 
 
 def test_describe_403_authorization():
     msg = describe(403, b"", "DEV", "ghi ZCL_A")
-    assert "quyền" in msg
+    assert "not authorized" in msg
 
 
 def test_describe_404_names_the_action():
     msg = describe(404, b"", "DEV", "đọc CLAS ZCL_A")
-    assert "không tìm thấy" in msg and "ZCL_A" in msg
+    assert "not found" in msg and "ZCL_A" in msg
 
 
 def test_describe_uses_adt_message_when_present():
@@ -55,7 +55,13 @@ def test_describe_uses_adt_message_when_present():
 
 def test_describe_locked_object_is_explained():
     msg = describe(403, EXC, "DEV", "khoá ZCL_A")
-    assert "đang bị khoá" in msg
+    assert "is locked" in msg
+
+
+def test_status_0_means_no_http_response():
+    msg = str(AdtError(0, "", "timed out", "DEV", "read ZCL_A"))
+    assert msg == "Error: request failed on system 'DEV' while read ZCL_A — timed out"
+    assert "HTTP 0" not in describe(0, b"", "DEV")
 
 
 def test_adt_error_str_includes_status():
@@ -117,7 +123,7 @@ def test_html_body_is_not_echoed():
 def test_secrets_are_redacted():
     msg = describe(500, b"Authorization: Basic ZGV2OnBhc3M= failed", "DEV", "ghi ZCL_A")
     assert "ZGV2OnBhc3M=" not in msg
-    assert "[đã ẩn]" in msg
+    assert "[redacted]" in msg
 
 
 def test_salvaged_text_is_truncated():
@@ -156,3 +162,47 @@ def test_html_stripping_keeps_secrets_hidden():
     body = b"<html><body>Authorization: Basic YWRtaW46c2VjcmV0</body></html>"
     msg = describe(500, body, "DEV", "thu")
     assert "YWRtaW46c2VjcmV0" not in msg
+
+
+LOGON_FAILED = (b"<html><head><title>Logon failed</title></head>"
+                b"<body>401 Not authorized</body></html>")
+
+
+def test_401_with_client_suffix_blames_the_client():
+    msg = describe(401, LOGON_FAILED, "DEV:999", "connecting")
+    assert "logon to client 999 failed" in msg and "does not exist" in msg
+    assert "client 999" in describe(401, b"", "DEV:999:EN")
+
+
+def test_401_without_client_hint_stays_generic():
+    msg = describe(401, LOGON_FAILED, "DEV:EN")
+    assert "authentication failed" in msg and "client 999" not in msg
+
+
+def test_401_client_named_in_sap_text():
+    msg = str(AdtError(401, "", "Logon to client 777 not possible", "DEV"))
+    assert "logon to client 777 failed" in msg
+
+
+def _sap_exc(text: bytes) -> bytes:
+    return (b'<exc:exception xmlns:exc="http://www.sap.com/abapxml/types/'
+            b'communicationframework"><type id="ExceptionResourceNotFound"/>'
+            b"<message>" + text + b"</message></exc:exception>")
+
+
+def test_bare_message_key_is_dropped():
+    msg = describe(404, _sap_exc(b"I::000"), "DEV", "reading PROG ZX")
+    assert msg == "Error: object not found (HTTP 404) on system 'DEV' while reading PROG ZX"
+
+
+def test_real_sap_text_is_kept():
+    msg = describe(404, _sap_exc(b"Resource CLASS zcl_x does not exist."), "DEV")
+    assert msg.endswith("SAP: Resource CLASS zcl_x does not exist.")
+
+
+def test_no_inactive_version_is_translated():
+    body = _sap_exc(b"ZCL_X=====CCAU does not have any inactive version")
+    assert ("nothing to activate: ZCL_X=====CCAU has no inactive version"
+            in describe(404, body, "DEV", "activating CLAS ZCL_X"))
+    assert ("ZCL_X=====CCAU does not exist (no saved version)"
+            in describe(404, body, "DEV", "reading CLAS ZCL_X"))

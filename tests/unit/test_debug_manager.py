@@ -59,7 +59,7 @@ def test_second_listen_is_refused_not_silently_taken_over():
     m = manager(b"", delay=0.5)
     m.start_listen(SYS, seconds=30)
     try:
-        assert "đang chạy" in (m.start_listen(SYS, seconds=30) or "")
+        assert "already running" in (m.start_listen(SYS, seconds=30) or "")
     finally:
         m.stop(SYS)
 
@@ -83,7 +83,7 @@ def test_stop_ends_the_listener():
 
 def test_attach_requires_a_caught_debuggee():
     m = manager(b"")
-    assert "chưa bắt được" in m.attach(SYS)
+    assert "no debuggee has been caught" in m.attach(SYS)
 
 
 def test_release_resets_state_so_a_new_session_can_start():

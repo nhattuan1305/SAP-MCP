@@ -127,6 +127,40 @@ def test_object_package_returns_none_when_missing():
     assert source.object_package(sess(handler), "CLAS", "zcl_a") is None
 
 
+def _one_cell(value: str) -> bytes:
+    return (b'<?xml version="1.0"?><dataPreview:tableData '
+            b'xmlns:dataPreview="http://www.sap.com/adt/dataPreview">'
+            b'<dataPreview:totalRows>1</dataPreview:totalRows>'
+            b'<dataPreview:columns><dataPreview:metadata dataPreview:name="DEVCLASS"/>'
+            b'<dataPreview:dataSet><dataPreview:data>' + value.encode() +
+            b'</dataPreview:data></dataPreview:dataSet></dataPreview:columns>'
+            b'</dataPreview:tableData>')
+
+
+@pytest.mark.parametrize("object_type,name,parent,wanted", [
+    ("FUNC", "Z_FM", "ZFG", "OBJECT = 'FUGR' AND OBJ_NAME = 'ZFG'"),
+    ("INCL", "LZCOLL$01", None, "OBJECT = 'FUGR' AND OBJ_NAME = 'ZCOLL'"),
+])
+def test_object_package_of_func_and_incl_comes_from_tadir(object_type, name,
+                                                           parent, wanted):
+    """Their ADT metadata has no packageRef (DEV, 758), so the gate used to
+    refuse every function module and include with 'no target package'."""
+    sqls = []
+
+    def handler(request):
+        if request.headers.get("x-csrf-token") == "fetch":
+            return httpx.Response(200, headers={"x-csrf-token": "T"})
+        sql = request.content.decode().upper()
+        sqls.append(sql)
+        if "OBJECT = 'PROG'" in sql:
+            return httpx.Response(200, content=_one_cell(""))
+        return httpx.Response(200, content=_one_cell("ZPKG"))
+
+    assert source.object_package(sess(handler), object_type, name,
+                                 parent) == "ZPKG"
+    assert any(wanted in sql for sql in sqls)
+
+
 def test_object_structure_lists_members():
     def handler(request):
         return httpx.Response(200, content=OUTLINE)
@@ -208,7 +242,7 @@ def test_window_says_loudly_that_it_is_a_fragment():
     trong chuỗi trả về, và phải là chú thích ABAP hợp lệ."""
     head = source.window(WINDOW_SRC, 5, 7).split("\n")[0]
     assert head.startswith("*")
-    assert "ĐÂY LÀ MỘT ĐOẠN" in head
+    assert "THIS IS AN EXCERPT" in head
 
 
 def test_window_clamps_to_the_end_of_the_source():
@@ -231,15 +265,15 @@ def test_window_around_skips_comment_lines():
 
 
 def test_window_rejects_a_line_past_the_end():
-    with pytest.raises(ValueError, match="chỉ có 20 dòng"):
+    with pytest.raises(ValueError, match="only 20 lines"):
         source.window(WINDOW_SRC, from_line=99)
 
 
 def test_window_rejects_an_inverted_range():
-    with pytest.raises(ValueError, match="rỗng"):
+    with pytest.raises(ValueError, match="empty line range"):
         source.window(WINDOW_SRC, from_line=10, to_line=4)
 
 
 def test_window_reports_a_symbol_that_is_not_there():
-    with pytest.raises(ValueError, match="không thấy"):
+    with pytest.raises(ValueError, match="not found"):
         source.window(WINDOW_SRC, around="khong_co_dau")

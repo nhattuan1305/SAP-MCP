@@ -24,10 +24,10 @@ FEATURES = {
 }
 
 HINTS = {
-    "cds": "CDS cần NW 7.40 SP08 trở lên",
-    "rap": "RAP cần S/4HANA 1909 trở lên",
-    "atc": "ATC cần NW 7.51 trở lên và phải được kích hoạt",
-    "datapreview": "Data preview cần NW 7.51 trở lên",
+    "cds": "CDS requires NW 7.40 SP08 or later",
+    "rap": "RAP requires S/4HANA 1909 or later",
+    "atc": "ATC requires NW 7.51 or later and must be activated",
+    "datapreview": "Data preview requires NW 7.51 or later",
 }
 
 
@@ -62,8 +62,12 @@ class Capabilities:
             return self._cache[name]
         try:
             resp = session.get(DISCOVERY, accept="application/atomsvc+xml",
-                               action="đọc ADT discovery")
-        except AdtError:
+                               action="reading ADT discovery")
+        except AdtError as e:
+            # A failed logon (e.g. a client that does not exist) must surface
+            # as such, not as "this system lacks the feature".
+            if e.status == 401:
+                raise
             # Chỉ cache khi hỏi được thật. Một lần lỗi mạng/hệ đang khởi động
             # không được phép đóng băng "hệ này thiếu mọi feature" cho tới khi
             # admin sửa cấu hình — lần gọi sau phải thử lại.
@@ -81,12 +85,12 @@ class Capabilities:
     def require(self, session: AdtSession, feature: str) -> str | None:
         """None nếu hệ có feature, ngược lại một câu lỗi giải thích được."""
         if feature not in FEATURES:
-            return f"Error: không rõ feature {feature!r} (lỗi lập trình)"
+            return f"Error: unknown feature {feature!r} (programming error)"
         if self.has(session, feature):
             return None
         hint = HINTS.get(feature)
         tail = f" — {hint}" if hint else ""
-        return (f"Error: hệ {session.system.name!r} không có ADT collection "
+        return (f"Error: system {session.system.name!r} does not provide ADT collection "
                 f"{feature!r} ({FEATURES[feature]}){tail}")
 
     def missing(self, session: AdtSession) -> list[str]:

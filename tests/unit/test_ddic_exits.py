@@ -42,7 +42,7 @@ def session(answer, language="EN"):
 
 def ctx(tmp_path):
     reg = SystemRegistry(str(tmp_path / "s.json"))
-    reg.upsert(System.from_dict("NDK", {"url": "https://sap:44300",
+    reg.upsert(System.from_dict("DEV", {"url": "https://sap:44300",
                                         "client": "400", "language": "JA"}))
     seen = []
 
@@ -56,26 +56,26 @@ def ctx(tmp_path):
 
 def test_system_suffix_overrides_client_and_language(tmp_path):
     c, _ = ctx(tmp_path)
-    assert resolve_system(c, "NDK").client == "400"
-    s = resolve_system(c, "NDK:410")
-    assert (s.name, s.client, s.language) == ("NDK:410", "410", "JA")
-    s = resolve_system(c, "NDK:en")
+    assert resolve_system(c, "DEV").client == "400"
+    s = resolve_system(c, "DEV:410")
+    assert (s.name, s.client, s.language) == ("DEV:410", "410", "JA")
+    s = resolve_system(c, "DEV:en")
     assert (s.client, s.language) == ("400", "EN")
-    s = resolve_system(c, "NDK:410:EN")
+    s = resolve_system(c, "DEV:410:EN")
     assert (s.client, s.language) == ("410", "EN")
-    assert c.registry.get("NDK").client == "400"     # configured system untouched
+    assert c.registry.get("DEV").client == "400"     # configured system untouched
 
 
 def test_system_suffix_rejects_garbage(tmp_path):
     c, _ = ctx(tmp_path)
-    assert "hậu tố" in resolve_system(c, "NDK:41")
+    assert "invalid suffix" in resolve_system(c, "DEV:41")
     assert "QAS" in resolve_system(c, "QAS:410")
 
 
 def test_system_suffix_reaches_the_http_request(tmp_path):
     c, seen = ctx(tmp_path)
-    call(c, "NDK:410:EN", lambda s: s.get("/sap/bc/adt/x").text)
-    call(c, "NDK", lambda s: s.get("/sap/bc/adt/x").text)
+    call(c, "DEV:410:EN", lambda s: s.get("/sap/bc/adt/x").text)
+    call(c, "DEV", lambda s: s.get("/sap/bc/adt/x").text)
     assert seen[0]["sap-client"] == "410" and seen[0]["sap-language"] == "EN"
     assert seen[1]["sap-client"] == "400" and seen[1]["sap-language"] == "JA"
 
@@ -118,8 +118,8 @@ def test_table_structure_merges_fields_and_texts():
     assert rows["ZZFLAG"][7] == "フラグ"                # no data element -> DD03T
     assert rows[".INCLUDE"][5] == "ZSTR_X"
     assert any("ddlanguage IN ( 'E', 'J' )" in q for q in sent)
-    out = fmt.table_structure(t, "NDK")
-    assert "Theo client: CÓ" in out and "dòng —" not in out
+    out = fmt.table_structure(t, "DEV")
+    assert "Client-dependent: YES" in out and "rows —" not in out
 
 
 def test_table_structure_unknown_table_says_so():
@@ -130,6 +130,37 @@ def test_table_structure_unknown_table_says_so():
         assert "ZNOPE" in str(e) and "SearchObject" in str(e)
     else:
         raise AssertionError("expected ValueError")
+
+
+def test_table_structure_falls_back_to_cds_elements():
+    def answer(sql):
+        s = sql.lower()
+        if "from dd03l" in s:
+            return 200, table(["FIELDNAME"], [])
+        if "from dd03nd" in s:
+            return 200, table(
+                ["FIELDNAME", "KEYFLAG", "DATATYPE", "LENG", "DECIMALS",
+                 "ROLLNAME", "CHECKTABLE"],
+                [["PRODUCT", "X", "CHAR", "000040", "000000", "MATNR", ""],
+                 ["CALCFIELD", "", "DEC", "000005", "000002", "", ""]])
+        if "from ddddlsrct" in s:
+            return 200, table(["DDLNAME", "DDLANGUAGE", "DDTEXT"],
+                              [["I_PRODUCT", "E", "Product"]])
+        if "from dd04t" in s:
+            return 200, table(["ROLLNAME", "DDLANGUAGE", "DDTEXT"],
+                              [["MATNR", "E", "Product Number"]])
+        if "from dd02b" in s:
+            return 200, table(["CLIDEP"], [["X"]])
+        return 500, "unexpected"
+
+    s, _ = session(answer)
+    t = ddic.table_structure(s, "i_product")
+    assert t["cds"] and t["client_dependent"] and t["description"] == "Product"
+    assert t["rows"][0] == ["PRODUCT", "X", "CHAR", "40", "", "MATNR", "",
+                            "Product Number"]
+    assert t["rows"][1][4] == "2" and t["rows"][1][7] == ""
+    out = fmt.table_structure(t, "DEV")
+    assert out.startswith("CDS view/entity I_PRODUCT") and "DD03ND" in out
 
 
 def test_table_structure_rejects_bad_name():
@@ -166,19 +197,41 @@ def test_registrations_queries_every_table_and_keeps_going_on_errors():
 
     s, sent = session(answer)
     hits = exits.registrations(s, "z_fi_process_00001120")
-    assert len(sent) == len(exits.SOURCES)
-    assert "FUNCT = 'Z_FI_PROCESS_00001120' OR EVENT = 'Z_FI_PROCESS_00001120'" in sent[0]
+    assert len(sent) == len(exits.SOURCES) - 1     # SXC_EXIT: both CHAR 20
+    assert "WHERE FUNCT = 'Z_FI_PROCESS_00001120'" in sent[0]
     out = fmt.registrations(hits, "z_fi_process_00001120")
     assert "## TBE34" in out and "Z_FI_PROCESS_00001120" in out
-    assert "Không đọc được ENHOBJ" in out
-    assert "MODSAP" in out.split("Không có trong:")[1]
+    assert "Could not read ENHOBJ" in out
+    assert "MODSAP" in out.split("Not in:")[1]
+
+
+def test_registrations_skips_columns_shorter_than_the_name():
+    # SAP rejects the whole SELECT when a literal is longer than the column.
+    s, sent = session(lambda sql: (200, table(["X"], [])))
+    exits.registrations(s, "RFC_READ_TABLE")
+    tbe = next(q for q in sent if "FROM TBE31" in q)
+    assert "FUNCT = 'RFC_READ_TABLE'" in tbe and "EVENT" not in tbe
+    modact = next(q for q in sent if "FROM MODACT" in q)
+    assert modact.endswith("WHERE MEMBER = 'RFC_READ_TABLE'")
+    # 8 letters plus a wildcard still fits a CHAR 8 column (measured on 758).
+    sent.clear()
+    exits.registrations(s, "00001120*")
+    assert "EVENT LIKE '00001120%'" in next(q for q in sent if "FROM TBE31" in q)
+
+
+def test_registrations_skips_a_table_when_no_column_fits():
+    s, sent = session(lambda sql: (200, table(["X"], [])))
+    hits = exits.registrations(s, "Z" * 31)
+    assert not any("FROM TBE31" in q for q in sent)
+    assert next(h for h in hits if h["table"] == "TBE31")["rows"] == []
+    assert any("FROM ENHOBJ" in q for q in sent)
 
 
 def test_registrations_wildcard_becomes_like():
     s, sent = session(lambda sql: (200, table(["X"], [])))
     out = fmt.registrations(exits.registrations(s, "Z_FI_*"), "Z_FI_*")
     assert "FUNCT LIKE 'Z_FI_%'" in sent[0]
-    assert out.startswith("Không thấy")
+    assert out.startswith("Z_FI_* not found")
 
 
 def test_registrations_rejects_quotes():

@@ -79,7 +79,7 @@ class AdtSession:
                          "Accept": "application/atomsvc+xml"})
         except httpx.HTTPError as e:
             raise AdtError(
-                0, "", f"không lấy được CSRF token từ {DISCOVERY}: {e}",
+                0, "", f"could not fetch CSRF token from {DISCOVERY}: {e}",
                 self.system.name, action) from e
         self._token = resp.headers.get("x-csrf-token", "")
         return self._token

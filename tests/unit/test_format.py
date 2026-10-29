@@ -9,11 +9,11 @@ def test_systems_lists_url_client_and_write_flag():
                System.from_dict("PRD", {"url": "https://prd:44300"})]
     out = fmt.systems(systems)
     assert "DEV" in out and "client 100" in out
-    assert "ghi: bật" in out and "ghi: tắt" in out
+    assert "write: on" in out and "write: off" in out
 
 
 def test_systems_empty():
-    assert "Chưa cấu hình" in fmt.systems([])
+    assert "No systems configured" in fmt.systems([])
 
 
 def test_connections_marks_status():
@@ -37,7 +37,7 @@ def test_objects_one_line_each():
 
 
 def test_objects_empty():
-    assert fmt.objects([]) == "(không có object nào)"
+    assert fmt.objects([]) == "(no objects)"
 
 
 def grep(hits=(), scanned=0, failed=(), capped=()):
@@ -51,7 +51,7 @@ def test_grep_result_lists_hits_and_scanned_count():
          {"name": "ZCL_B", "line": 1, "text": "WRITE z."}], scanned=5))
     assert "ZCL_A:3: WRITE x." in out
     assert "ZCL_B:1: WRITE z." in out
-    assert "2 kết quả trong 5 object đã quét" in out
+    assert "2 matches in 5 objects scanned" in out
     assert "⚠" not in out
 
 
@@ -59,25 +59,25 @@ def test_grep_result_never_hides_unread_objects():
     """Rỗng vì URI sai không được trông giống rỗng vì code không dùng."""
     out = fmt.grep_result(grep(failed=[{"uri": "/sap/bc/adt/x",
                                         "error": "HTTP 404 not found"}]))
-    assert "(không khớp dòng nào)" in out
-    assert "0 object đã quét" in out
-    assert "KHÔNG đọc được" in out and "/sap/bc/adt/x" in out
+    assert "(no matching lines)" in out
+    assert "0 objects scanned" in out
+    assert "could NOT be read" in out and "/sap/bc/adt/x" in out
 
 
 def test_grep_result_reports_caps():
     out = fmt.grep_result(grep(scanned=100, capped=["ZDEV"]))
-    assert "ZDEV còn object chưa quét" in out and "max_objects" in out
+    assert "package ZDEV has unscanned objects" in out and "max_objects" in out
 
 
 def test_check_messages_separates_errors_and_warnings():
     out = fmt.check_messages([{"type": "E", "line": "12", "text": "Sai"},
                               {"type": "W", "line": "", "text": "Cũ"}])
-    assert "1 lỗi, 1 cảnh báo" in out
-    assert "dòng 12" in out and "Sai" in out and "Cũ" in out
+    assert "1 error(s), 1 warning(s)" in out
+    assert "line 12" in out and "Sai" in out and "Cũ" in out
 
 
 def test_check_messages_clean():
-    assert fmt.check_messages([]) == "OK: không có lỗi cú pháp"
+    assert fmt.check_messages([]) == "OK: no syntax errors"
 
 
 def test_transports_table():
@@ -88,7 +88,7 @@ def test_transports_table():
 
 
 def test_transports_empty():
-    assert "không có transport" in fmt.transports([])
+    assert "no open transport" in fmt.transports([])
 
 
 def test_transport_detail_lists_objects():
@@ -156,7 +156,7 @@ def test_debug_variables_aligns_name_and_value():
 
 
 def test_debug_variables_empty():
-    assert "không có" in fmt.debug_variables([]).lower()
+    assert "no variables" in fmt.debug_variables([]).lower()
 
 
 def test_debug_stack_numbers_frames_from_the_top():

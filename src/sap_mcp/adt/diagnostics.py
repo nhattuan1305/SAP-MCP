@@ -16,6 +16,7 @@ import html
 import re
 import urllib.parse
 
+from ..transport.errors import AdtError
 from ..transport.session import AdtSession
 from . import uri as uri_mod
 from .xmlutil import attrs, localname, parse
@@ -104,6 +105,25 @@ def _as_date(value: str) -> str:
     return digits[:8]
 
 
+_DATE_FORMATS = ("%Y-%m-%d", "%Y%m%d", "%d.%m.%Y", "%d/%m/%Y")
+
+
+def parse_date(value: str, what: str = "date") -> str:
+    """A date given by the agent as YYYYMMDD; "" stays "". Raises on anything
+    else: a misread date silently filters to nothing."""
+    import datetime
+    text = (value or "").strip()
+    if not text:
+        return ""
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.datetime.strptime(text, fmt).strftime("%Y%m%d")
+        except ValueError:
+            pass
+    raise ValueError(f"{what} is not a valid date: {value!r} (use YYYY-MM-DD, "
+                     f"e.g. 2026-10-28; also accepted: YYYYMMDD, DD.MM.YYYY, DD/MM/YYYY)")
+
+
 def _matches(row: dict, user: str, error: str, program: str,
              since: str) -> bool:
     if user and user.upper() not in row["user"].upper():
@@ -112,7 +132,7 @@ def _matches(row: dict, user: str, error: str, program: str,
         return False
     if program and program.upper() not in row["program"].upper():
         return False
-    if since and _as_date(row["time"]) < _as_date(since):
+    if since and _as_date(row["time"]) < since:
         return False
     return True
 
@@ -121,10 +141,15 @@ def list_dumps(session: AdtSession, user: str = "", error: str = "",
                program: str = "", since: str = "", limit: int = 20) -> dict:
     """Short dump gần nhất. Lọc ở phía client — xem chú thích số 2 đầu file."""
     limit = max(1, min(int(limit), SCAN_CAP))
+    since = parse_date(since, "since")
     filtering = bool(user or error or program or since)
     top = SCAN_CAP if filtering else limit
-    resp = session.get(DUMPS, accept=FEED, params={"$top": str(top)},
-                       action="đọc danh sách short dump")
+    # Without `to`, SAP compares SNAP_ADT local-time stamps against real UTC
+    # now, so on a UTC+7 host every dump of the last 7 hours is "in the
+    # future" and the feed comes back empty (measured on DEV).
+    resp = session.get(DUMPS, accept=FEED,
+                       params={"$top": str(top), "to": "99991231235959"},
+                       action="reading the short dump list")
     rows = [parse_dump_entry(e) for e in _entries(resp.content)]
     kept = [r for r in rows if _matches(r, user, error, program, since)]
     return {"rows": kept[:limit], "scanned": len(rows),
@@ -153,6 +178,40 @@ def _cap(text: str) -> tuple[str, bool]:
     return text[:TEXT_CAP].rstrip() + "\n…", True
 
 
+SOURCE_CONTEXT = 20
+
+
+def _crash_source(session: AdtSession, links: dict) -> str:
+    """Lines around the crash point, crash line marked '>>>>>'.
+
+    The termination link is the whole include plus '#start=<line>'; fetching
+    it as is returns hundreds of lines from line 1. Without a line number,
+    fall back to the dump's own 'Source Code Extract' chapter.
+    """
+    link = links.get("termination", "")
+    m = re.search(r"#start=(\d+)", link)
+    target = _localpath(link.split("#")[0])
+    if target and m:
+        if "/source/" not in target:
+            target += "/source/main"
+        lines = session.get(target, action="reading source at the crash point").text.splitlines()
+        crash = int(m.group(1))
+        first = max(1, crash - SOURCE_CONTEXT)
+        last = min(len(lines), crash + SOURCE_CONTEXT)
+        name = target.split("/source/")[0].rsplit("/", 1)[-1].upper()
+        body = [f"{'>>>>>' if n == crash else f'{n:5}'}| {lines[n - 1]}"
+                for n in range(first, last + 1)]
+        return (f"{name}, crash at line {crash} (lines {first}-{last} of {len(lines)}; "
+                f"current source, may differ from the version that dumped):\n"
+                + "\n".join(body))
+    full = _localpath(links.get("contents", ""))
+    text = session.get(full, action="reading short dump").text if full else ""
+    extract = re.search(r"(?m)^\|Source Code Extract.*?(?=^\s*$)", text, re.S)
+    if extract:
+        return extract.group(0).rstrip()
+    return "(SAP gives no source position for this dump; try section='summary')"
+
+
 def get_dump(session: AdtSession, dump_id: str,
              section: str = "summary") -> dict:
     """Một short dump: thuộc tính đầu + một phần nội dung.
@@ -162,15 +221,15 @@ def get_dump(session: AdtSession, dump_id: str,
     """
     part = (section or "summary").strip().lower()
     if part not in SECTIONS:
-        raise ValueError(f"section không hợp lệ: {section!r} "
-                         f"(hợp lệ: {', '.join(SECTIONS)})")
+        raise ValueError(f"invalid section: {section!r} "
+                         f"(valid: {', '.join(SECTIONS)})")
     ident = _quote_id(dump_id)
     if not ident:
-        raise ValueError("thiếu id dump")
-    resp = session.get(f"{DUMP}/{ident}", action="đọc short dump")
+        raise ValueError("dump id is missing")
+    resp = session.get(f"{DUMP}/{ident}", action="reading short dump")
     root = parse(resp.content)
     if root is None:
-        raise ValueError(f"SAP trả nội dung không đọc được cho dump {dump_id[:60]}")
+        raise ValueError(f"SAP returned unreadable content for dump {dump_id[:60]}")
     head = attrs(root)
     links, chapters = {}, []
     for el in root.iter():
@@ -190,12 +249,15 @@ def get_dump(session: AdtSession, dump_id: str,
     if part == "meta":
         return out
 
-    rel = {"summary": "summary", "source": "termination", "full": "contents"}[part]
+    if part == "source":
+        out["text"] = _crash_source(session, links)
+        return out
+    rel = {"summary": "summary", "full": "contents"}[part]
     target = _localpath(links.get(rel, ""))
     if not target:
-        out["text"] = f"(SAP không cung cấp phần {part!r} cho dump này)"
+        out["text"] = f"(SAP does not provide section {part!r} for this dump)"
         return out
-    body = session.get(target, action=f"đọc phần {part} của short dump").text
+    body = session.get(target, action=f"reading section {part} of short dump").text
     text = html_to_text(body) if rel == "summary" else body
     out["text"], out["truncated"] = _cap(text.strip())
     return out
@@ -226,23 +288,23 @@ def start_trace(session: AdtSession, object_name: str,
     name = (object_name or "").strip().upper()
     if not name:
         raise ValueError(
-            "start_trace cần object_name — yêu cầu trace không giới hạn sẽ đo "
-            "chính lời gọi tạo ra nó, không đo code của bạn")
+            "start_trace requires object_name — an unrestricted trace request "
+            "measures the call that created it, not your code")
     kind = (object_type or "any").strip().lower()
     if kind not in OBJECT_TYPES:
-        raise ValueError(f"object_type không hợp lệ: {object_type!r} "
-                         f"(hợp lệ: {', '.join(OBJECT_TYPES)})")
+        raise ValueError(f"invalid object_type: {object_type!r} "
+                         f"(valid: {', '.join(OBJECT_TYPES)})")
     params = {"objectType": kind, "objectName": name}
     process = (process_type or "").strip().lower()
     if process:
         if process not in PROCESS_TYPES:
-            raise ValueError(f"process_type không hợp lệ: {process_type!r} "
-                             f"(hợp lệ: {', '.join(PROCESS_TYPES)})")
+            raise ValueError(f"invalid process_type: {process_type!r} "
+                             f"(valid: {', '.join(PROCESS_TYPES)})")
         params["processType"] = process
 
     before = {r["id"] for r in list_trace_requests(session)}
     session.request("POST", TRACE_REQUESTS, params=params,
-                    action="đặt yêu cầu ABAP trace")
+                    action="creating ABAP trace request")
     after = list_trace_requests(session)
     fresh = [r for r in after if r["id"] not in before]
     return {"created": fresh, "pending": after, "scope": f"{kind}:{name}"}
@@ -250,7 +312,7 @@ def start_trace(session: AdtSession, object_name: str,
 
 def list_trace_requests(session: AdtSession) -> list[dict]:
     resp = session.get(TRACE_REQUESTS, accept=FEED,
-                       action="đọc yêu cầu ABAP trace")
+                       action="reading ABAP trace requests")
     out = []
     for el in _entries(resp.content):
         row = {"id": "", "time": ""}
@@ -266,7 +328,7 @@ def list_trace_requests(session: AdtSession) -> list[dict]:
 
 def list_traces(session: AdtSession, limit: int = 20) -> list[dict]:
     """Các bản đo đã ghi được."""
-    resp = session.get(TRACES, accept=FEED, action="đọc danh sách ABAP trace")
+    resp = session.get(TRACES, accept=FEED, action="reading the ABAP trace list")
     out = []
     for el in _entries(resp.content):
         row = {"id": "", "title": "", "time": ""}
@@ -288,7 +350,7 @@ def _trace_path(trace_id: str) -> str:
         return target
     ident = (trace_id or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9]{8,64}", ident):
-        raise ValueError(f"id trace không hợp lệ: {trace_id!r}")
+        raise ValueError(f"invalid trace id: {trace_id!r}")
     return f"{TRACES}/{ident}"
 
 
@@ -303,7 +365,7 @@ def db_accesses(session: AdtSession, trace_id: str) -> dict:
     vào một request khác chứ không phải code của bạn.
     """
     resp = session.get(f"{_trace_path(trace_id)}/dbAccesses",
-                       action="đọc truy cập CSDL của ABAP trace")
+                       action="reading database accesses of ABAP trace")
     root = parse(resp.content)
     if root is None:
         return {"total_time": 0, "rows": []}
@@ -357,7 +419,7 @@ def hitlist(session: AdtSession, trace_id: str,
     agent. Ở đây lấy N dòng tốn thời gian nhất, đã cộng dồn theo lời gọi.
     """
     resp = session.get(f"{_trace_path(trace_id)}/hitlist",
-                       action="đọc hitlist của ABAP trace")
+                       action="reading hitlist of ABAP trace")
     root = parse(resp.content)
     if root is None:
         return {"total_gross": 0, "entries": 0, "rows": []}
@@ -388,12 +450,19 @@ def hitlist(session: AdtSession, trace_id: str,
 
 def delete_trace(session: AdtSession, trace_id: str) -> None:
     """Xoá một bản đo. Trace tích lại chiếm chỗ trên hệ, phải dọn được."""
-    session.request("DELETE", _trace_path(trace_id), action="xoá ABAP trace")
+    session.request("DELETE", _trace_path(trace_id), action="deleting ABAP trace")
 
 
 def delete_trace_request(session: AdtSession, request_id: str) -> None:
     target = _localpath(request_id) or f"{TRACE_REQUESTS}/{_quote_id(request_id)}"
-    session.request("DELETE", target, action="xoá yêu cầu ABAP trace")
+    try:
+        session.request("DELETE", target, action="deleting ABAP trace request")
+    except AdtError as e:
+        # SAP answers a malformed id with a bare 400 "Data is invalid".
+        if e.status == 400:
+            raise ValueError(f"invalid trace request id: {request_id!r} "
+                             f"(use an id returned by StartTrace)") from e
+        raise
 
 
 # --- ST05 ---
@@ -408,7 +477,7 @@ def sql_trace_state(session: AdtSession) -> dict:
     Hữu ích kể cả khi ta không bật/tắt được từ đây: một trace bị bỏ quên ở
     trạng thái bật làm chậm cả hệ, mà nhìn từ bên ngoài thì không thấy gì.
     """
-    resp = session.get(SQL_STATE, action="đọc trạng thái SQL trace")
+    resp = session.get(SQL_STATE, action="reading SQL trace state")
     root = parse(resp.content)
     out = {"instance": "", "host": "", "types": {}, "filter": {},
            "changed_by": "", "changed_at": "", "ui": ""}
@@ -432,7 +501,7 @@ def sql_trace_state(session: AdtSession) -> dict:
     # Fiori. Trả luôn link đó còn hơn im lặng để agent tưởng là không có gì.
     try:
         directory = parse(session.get(SQL_DIRECTORY,
-                                      action="đọc thư mục SQL trace").content)
+                                      action="reading SQL trace directory").content)
         if directory is not None:
             for el in directory.iter():
                 if localname(el.tag) == "uri" and (el.text or "").strip():

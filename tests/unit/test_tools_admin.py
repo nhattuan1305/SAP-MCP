@@ -131,11 +131,11 @@ def test_probe_distinguishes_empty_discovery_from_auth_failure(tmp_path):
     row_empty = admin.probe(ctx_empty, ctx_empty.registry.get("DEV"))
     row_auth = admin.probe(ctx_auth, ctx_auth.registry.get("DEV"))
 
-    assert "ADT discovery rỗng" in row_empty["detail"]
+    assert "ADT discovery is empty" in row_empty["detail"]
     assert "401" not in row_empty["detail"]
 
     assert "401" in row_auth["detail"]
-    assert "ADT discovery rỗng" not in row_auth["detail"]
+    assert "ADT discovery is empty" not in row_auth["detail"]
 
 
 def test_get_connection_info_covers_all_systems(tmp_path):

@@ -35,12 +35,14 @@ def parse_transports(data: bytes) -> list[dict]:
 
 
 def list_transports(session: AdtSession) -> list[dict]:
-    """TR đang mở (modifiable) của user đăng nhập."""
+    """TR đang mở (modifiable) của user đăng nhập, trong client hiện tại."""
+    # requestType/requestStatus, not trfunction/trstatus: on DEV (758) the
+    # latter are ignored and SAP answers an empty tree for a user with open TRs.
     resp = session.get(BASE,
-                       params={"_action": "FIND", "trfunction": "K",
-                               "trstatus": "D", "targets": "true",
+                       params={"requestType": "K", "requestStatus": "D",
+                               "targets": "true",
                                "user": session.system.username.upper()},
-                       action="liệt kê transport request")
+                       action="listing transport requests")
     return parse_transports(resp.content)
 
 
@@ -60,14 +62,16 @@ def create_transport(session: AdtSession, description: str,
     """Tạo TR mới, trả số TR."""
     body = build_transport_body(description, req_type,
                                 session.system.username.upper())
+    # Without this Accept SAP answers 406 (measured on DEV, 758).
     resp = session.post(BASE, body=body, content_type="text/plain",
-                        action=f"tạo transport {description!r}")
+                        accept="application/vnd.sap.adt.transportorganizer.v1+xml",
+                        action=f"creating transport {description!r}")
     for el in iter_named(resp.content, "request"):
         number = attrs(el).get("number")
         if number:
             return number
-    raise AdtError(resp.status_code, "", "SAP không trả số transport",
-                   session.system.name, "tạo transport")
+    raise AdtError(resp.status_code, "", "SAP returned no transport number",
+                   session.system.name, "creating transport")
 
 
 def release_transport(session: AdtSession, number: str) -> None:
@@ -75,13 +79,13 @@ def release_transport(session: AdtSession, number: str) -> None:
     tr = number.strip().upper()
     session.post(f"{BASE}/{tr}/newreleasejobs",
                  accept="application/vnd.sap.adt.transportorganizer.v1+xml",
-                 action=f"release transport {tr}")
+                 action=f"releasing transport {tr}")
 
 
 def get_transport(session: AdtSession, number: str) -> dict:
     """Chi tiết một TR kèm danh sách object nằm trong đó."""
     tr = number.strip().upper()
-    resp = session.get(f"{BASE}/{tr}", action=f"đọc transport {tr}")
+    resp = session.get(f"{BASE}/{tr}", action=f"reading transport {tr}")
     rows = parse_transports(resp.content)
     header = rows[0] if rows else {"number": tr, "description": "", "type": "",
                                    "status": "", "target": "", "owner": ""}
@@ -98,4 +102,4 @@ def get_transport(session: AdtSession, number: str) -> dict:
 def delete_transport(session: AdtSession, number: str) -> None:
     """Xoá một TR còn modifiable."""
     tr = number.strip().upper()
-    session.delete(f"{BASE}/{tr}", action=f"xoá transport {tr}")
+    session.delete(f"{BASE}/{tr}", action=f"deleting transport {tr}")

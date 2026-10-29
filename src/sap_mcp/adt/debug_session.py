@@ -67,6 +67,9 @@ class _State:
         # duy nhất để dọn lúc tắt. Breakpoint bỏ sót sẽ bật debugger lên bất
         # ngờ khi người dùng thật chạy code chạm vào nó.
         self.breakpoints: list[str] = []
+        # Nội dung của từng breakpoint còn sống, theo id: SAP THAY CẢ BỘ mỗi
+        # lần POST, nên lần đặt sau phải gửi lại mọi cái trước đó.
+        self.breakpoint_specs: dict[str, dict] = {}
 
 
 class DebugManager:
@@ -102,11 +105,11 @@ class DebugManager:
         # thái của luồng sau.
         with self._guard:
             if self._listening(st):
-                return (f"Error: hệ {system.name!r} đã có listener đang chạy — "
-                        f"gọi DebuggerPoll để xem kết quả, hoặc DebuggerStopListener")
+                return (f"Error: a listener is already running on system {system.name!r} — "
+                        f"call DebuggerPoll to see the result, or DebuggerStopListener")
             if st.attached:
-                return (f"Error: hệ {system.name!r} đang gắn vào một debuggee — "
-                        f"gọi DebuggerDetach trước")
+                return (f"Error: system {system.name!r} is attached to a debuggee — "
+                        f"call DebuggerDetach first")
             st.stop.clear()
             st.polling.clear()
             st.debuggee = None
@@ -188,13 +191,13 @@ class DebugManager:
         """Gắn vào debuggee đã bắt. None nếu thành công."""
         st = self._state(system)
         if self._listening(st):
-            return (f"Error: listener của hệ {system.name!r} vẫn đang chờ — "
-                    f"gọi DebuggerPoll cho tới khi state='caught'")
+            return (f"Error: the listener on system {system.name!r} is still waiting — "
+                    f"call DebuggerPoll until state='caught'")
         if not st.debuggee:
-            return (f"Error: hệ {system.name!r} chưa bắt được debuggee nào — "
-                    f"gọi DebuggerListen rồi chạy code trước")
+            return (f"Error: no debuggee has been caught on system {system.name!r} — "
+                    f"call DebuggerListen and run the code first")
         if not st.debuggee.get("attachable", True):
-            return "Error: SAP báo debuggee này không gắn vào được"
+            return "Error: SAP reports that this debuggee cannot be attached"
         with self._pool.lock(system):
             debugger.attach(self._pool.session(system), st.debuggee["id"])
         st.attached = True
@@ -203,8 +206,8 @@ class DebugManager:
     def require_attached(self, system: System) -> str | None:
         st = self._state(system)
         if not st.attached:
-            return (f"Error: hệ {system.name!r} chưa gắn vào debuggee nào — "
-                    f"gọi DebuggerAttach trước")
+            return (f"Error: system {system.name!r} is not attached to any debuggee — "
+                    f"call DebuggerAttach first")
         return None
 
     def run_attached(self, system: System, fn):
@@ -303,7 +306,7 @@ class DebugManager:
             with self._pool.lock(system, EXEC):
                 text = fn(self._pool.session(system, EXEC))
         except Exception as e:  # noqa: BLE001
-            text = (f"Error: lỗi nội bộ khi chạy trên hệ {system.name!r}: "
+            text = (f"Error: internal error while running on system {system.name!r}: "
                     f"{type(e).__name__}: {e}")
         with st.run_lock:
             st.run_text = text if isinstance(text, str) else str(text)
@@ -339,7 +342,8 @@ class DebugManager:
 
     # --- breakpoint đã tạo ---
 
-    def remember_breakpoints(self, system: System, ids: list[str]) -> None:
+    def remember_breakpoints(self, system: System, ids: list[str],
+                             specs: list[dict] | None = None) -> None:
         """Ghi nhớ id để dọn lúc tắt server.
 
         Dưới khoá: hai SetBreakpoint song song (chuyện thường từ khi tool chạy
@@ -352,20 +356,37 @@ class DebugManager:
             for ident in ids:
                 if ident and ident not in st.breakpoints:
                     st.breakpoints.append(ident)
+            if specs is not None:
+                # ids[i] belongs to specs[i]: the caller paired them by the
+                # clientId SAP echoes back.
+                st.breakpoint_specs = {i: sp for i, sp in zip(ids, specs) if i}
+
+    def breakpoint_specs(self, system: System) -> list[dict]:
+        st = self._state(system)
+        with st.run_lock:
+            return list(st.breakpoint_specs.values())
+
+    def breakpoint_ids(self, system: System) -> list[str]:
+        st = self._state(system)
+        with st.run_lock:
+            return list(st.breakpoints)
 
     def forget_breakpoint(self, system: System, ident: str) -> None:
         st = self._state(system)
         with st.run_lock:
             if ident in st.breakpoints:
                 st.breakpoints.remove(ident)
+            st.breakpoint_specs.pop(ident, None)
 
-    def release(self, system: System) -> None:
+    def release(self, system: System) -> bool:
         """Thả debuggee và xoá trạng thái. Không bao giờ ném lỗi.
 
         Xác nhận bằng is_attached chứ không tin status code: đường thả trả về
         gì cũng không nói lên phiên debug đã chết hay chưa.
+        Returns False when there was no debuggee (caught or attached) to release.
         """
         st = self._state(system)
+        had = bool(st.attached or st.debuggee)
         st.stop.set()
         if st.thread is not None:
             st.thread.join(timeout=_POLL_CHUNK + 5)
@@ -389,6 +410,7 @@ class DebugManager:
         st.attached = False
         st.error = ""
         st.timed_out = False
+        return had
 
     def close_all(self) -> None:
         """Thả mọi debuggee và xoá mọi breakpoint đã tạo, khi tắt server.
@@ -444,4 +466,5 @@ class DebugManager:
             st.error = ""
             st.timed_out = False
             st.breakpoints.clear()
+            st.breakpoint_specs.clear()
         self._pool.close_all()

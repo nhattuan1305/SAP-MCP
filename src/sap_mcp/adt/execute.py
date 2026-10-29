@@ -53,11 +53,11 @@ def run_class(session: AdtSession, name: str,
     # trên NW 758: application/xml -> 406, text/plain -> 200.
     resp = session.post(f"{CLASSRUN}/{name.strip().lower()}",
                         accept="text/plain", timeout=timeout,
-                        action=f"chạy class {name.upper()}")
+                        action=f"running class {name.upper()}")
     text = resp.text.strip()
     if _looks_like_failure(text):
         raise AdtError(resp.status_code, "", text[:400],
-                       session.system.name, f"chạy class {name.upper()}")
+                       session.system.name, f"running class {name.upper()}")
     return text
 
 
@@ -71,6 +71,15 @@ def run_unit_tests(session: AdtSession, object_type: str, name: str,
     body = ('<?xml version="1.0" encoding="UTF-8"?>'
             '<aunit:runConfiguration xmlns:aunit="http://www.sap.com/adt/aunit">'
             '<external><coverage active="false"/></external>'
+            # Mandatory on 758: without explicit risk levels and durations
+            # SAP selects no test and answers an empty result, which reads as
+            # "no test methods" (measured on DEV with a class holding two).
+            '<options><uriType value="semantic"/>'
+            '<testDeterminationStrategy sameProgram="true" '
+            'assignedTests="false" appendAssignedTestsPreview="true"/>'
+            '<testRiskLevels harmless="true" dangerous="true" critical="true"/>'
+            '<testDurations short="true" medium="true" long="true"/>'
+            '</options>'
             '<adtcore:objectSets xmlns:adtcore="http://www.sap.com/adt/core">'
             '<objectSet kind="inclusive"><adtcore:objectReferences>'
             f'<adtcore:objectReference adtcore:uri="{target}"/>'
@@ -78,13 +87,27 @@ def run_unit_tests(session: AdtSession, object_type: str, name: str,
             '</adtcore:objectSets></aunit:runConfiguration>')
     resp = session.post(TESTRUNS, body=body, content_type="application/xml",
                         timeout=timeout,
-                        action=f"chạy unit test {name.upper()}")
+                        action=f"running unit tests for {name.upper()}")
     out = []
     for el in iter_named(resp.content, "testMethod"):
         a = attrs(el)
-        alerts = [t.text or "" for t in el.iter()
-                  if t.tag.endswith("title") and t.text]
+        texts, failed = [], False
+        for alert in el.iter():
+            if not alert.tag.endswith("}alert") and alert.tag != "alert":
+                continue
+            # Only critical/fatal fail a test; SAP also reports tolerable
+            # alerts (e.g. a missing RISK LEVEL) on tests that passed.
+            failed |= attrs(alert).get("severity", "").lower() in (
+                "critical", "fatal")
+            for t in alert.iter():
+                tag = t.tag.rsplit("}", 1)[-1]
+                if tag == "title" and t.text:
+                    texts.append(t.text)
+                elif tag == "detail" and attrs(t).get("text"):
+                    texts.append(attrs(t)["text"])
+                elif tag == "stackEntry" and attrs(t).get("description"):
+                    texts.append(attrs(t)["description"])
         out.append({"name": a.get("name", ""),
-                    "ok": not alerts,
-                    "message": "; ".join(alerts)})
+                    "ok": not failed,
+                    "message": "; ".join(texts)})
     return out

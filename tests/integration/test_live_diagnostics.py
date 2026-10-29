@@ -9,6 +9,8 @@ Chạy:
   SAP_MCP_SYSTEMS=./systems.json SAP_MCP_TEST_SYSTEM=DEV \
       python -m pytest tests/integration/test_live_diagnostics.py -m integration -v
 """
+import re
+
 import pytest
 
 from sap_mcp.adt import diagnostics as diag
@@ -40,7 +42,8 @@ def test_sap_ignores_dollar_filter_so_we_filter_ourselves(session):
     """Bằng chứng cho quyết định lọc ở phía client: hỏi SAP lọc theo một user
     không tồn tại, nó vẫn trả về đủ. vsp tin vào bộ lọc này."""
     raw = session.get(diag.DUMPS, accept=diag.FEED,
-                      params={"$top": "5", "$filter": "user eq 'ZZZKHONGCOAI'"})
+                      params={"$top": "5", "to": "99991231235959",
+                              "$filter": "user eq 'ZZZKHONGCOAI'"})
     served = len(diag._entries(raw.content))
     if served == 0:
         pytest.skip("hệ không có short dump nào để kiểm")
@@ -58,7 +61,8 @@ def test_get_dump_reads_the_newest_one(session):
     assert d["error"] == rows[0]["error"]
     assert d["program"], "thiếu chương trình bị dừng"
     assert len(d["text"]) > 100, "phần tóm tắt rỗng"
-    assert "<" not in d["text"], "còn sót thẻ HTML"
+    # '<' is legit: the summary quotes ABAP source ('<> 0', field symbol '<ls_x>').
+    assert not re.search(r"(?i)</?(p|div|tr|td|th|table|h\d|br|span|b)\b[^>]*>", d["text"]), "còn sót thẻ HTML"
 
 
 def test_dump_source_section_returns_abap(session):
@@ -67,6 +71,9 @@ def test_dump_source_section_returns_abap(session):
         pytest.skip("hệ không có short dump nào để kiểm")
     d = diag.get_dump(session, rows[0]["id"], section="source")
     assert d["text"].strip(), "không lấy được mã nguồn tại chỗ dừng"
+    if "crash at line" in d["text"]:
+        # A window around the crash line, not the whole include from line 1.
+        assert ">>>>>|" in d["text"] and len(d["text"].splitlines()) <= 2 * diag.SOURCE_CONTEXT + 2
 
 
 def test_sql_trace_state_is_readable(session):

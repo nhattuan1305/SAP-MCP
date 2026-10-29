@@ -68,7 +68,7 @@ def test_get_variables_is_stateful_and_parses_values():
 
 
 def test_get_variables_requires_at_least_one_name():
-    with pytest.raises(ValueError, match="tên biến"):
+    with pytest.raises(ValueError, match="variable name"):
         debugger.get_variables(sess(VARS_XML), [])
 
 

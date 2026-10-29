@@ -43,11 +43,12 @@ def test_compare_identical_sources_says_so():
         return httpx.Response(200, text="giống nhau\n")
 
     out = compare.compare_source(sess(handler), "CLAS", "zcl_a", "CLAS", "zcl_b")
-    assert "giống nhau" in out or "không khác" in out
+    assert "identical" in out
 
 
 def test_clone_object_creates_target_and_rewrites_references():
     written = {}
+    activations = []
 
     def handler(request):
         path, method = request.url.path, request.method
@@ -55,6 +56,13 @@ def test_clone_object_creates_target_and_rewrites_references():
             return httpx.Response(200, headers={"x-csrf-token": "T"})
         if method == "GET" and path.endswith("/source/main"):
             return httpx.Response(200, text="CLASS zcl_a DEFINITION.\nENDCLASS.")
+        if method == "GET" and path == "/sap/bc/adt/oo/classes/ZCL_A/includes/testclasses":
+            return httpx.Response(200, text="CLASS ltc DEFINITION FOR TESTING.\n"
+                                            "* NEW zcl_a( )\nENDCLASS.")
+        if method == "GET" and path == "/sap/bc/adt/oo/classes/ZCL_A/includes/definitions":
+            return httpx.Response(200, text='*"* use this source file for any type\n')
+        if method == "GET" and "/includes/" in path:
+            return httpx.Response(404)
         if method == "GET" and path == "/sap/bc/adt/oo/classes/ZCL_B":
             return httpx.Response(404)
         if method == "POST" and path == "/sap/bc/adt/oo/classes":
@@ -66,9 +74,10 @@ def test_clone_object_creates_target_and_rewrites_references():
         if method == "POST" and "LOCK" in str(request.url.query):
             return httpx.Response(200, content=LOCK_OK)
         if method == "POST" and path.endswith("/activation"):
+            activations.append(path)
             return httpx.Response(200)
         if method == "PUT":
-            written["body"] = request.content.decode()
+            written[path] = request.content.decode()
             return httpx.Response(200)
         return httpx.Response(200, content=b"""<?xml version="1.0"?>
 <class:abapClass xmlns:class="http://www.sap.com/adt/oo/classes"
@@ -78,8 +87,12 @@ def test_clone_object_creates_target_and_rewrites_references():
     out = clone.clone_object(sess(handler), "CLAS", "zcl_a", "zcl_b",
                              package="$TMP")
     assert out.startswith("OK"), out
-    assert "zcl_b" in written["body"].lower()
-    assert "zcl_a" not in written["body"].lower()
+    base = "/sap/bc/adt/oo/classes/ZCL_B"
+    # main + testclasses copied; template-only and missing includes skipped
+    assert set(written) == {f"{base}/source/main", f"{base}/includes/testclasses"}
+    for body in written.values():
+        assert "zcl_b" in body.lower() and "zcl_a" not in body.lower()
+    assert len(activations) == 1
 
 
 def test_clone_refuses_when_target_exists():
@@ -90,7 +103,7 @@ def test_clone_refuses_when_target_exists():
 
     out = clone.clone_object(sess(handler), "CLAS", "zcl_a", "zcl_b",
                              package="$TMP")
-    assert out.startswith("Error:") and "đã tồn tại" in out
+    assert out.startswith("Error:") and "already exists" in out
 
 
 def test_clone_blocked_without_allow_write():

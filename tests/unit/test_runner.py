@@ -3,6 +3,7 @@ import httpx
 import pytest
 
 from sap_mcp.adt import runner
+from sap_mcp.tools import format as fmt
 from sap_mcp.config.registry import System
 from sap_mcp.transport.session import AdtSession
 
@@ -36,6 +37,18 @@ def test_template_reads_its_arguments_at_runtime():
     assert "READ REPORT c_args" in body
     assert runner.ARGS_NAME in body
     assert runner.MARK in body
+
+
+def test_template_dispatches_the_log_actions():
+    body = runner.template()
+    assert "WHEN 'APPLOG'." in body and "WHEN 'JOBLOG'." in body
+    assert "'BAL_DB_LOAD'" in body and "'BP_JOBLOG_READ'" in body
+    # ABAP string templates need the escape itself, not a raw TAB character.
+    assert "|LOG\\t{" in body and "\t" not in body
+
+
+def test_template_lines_fit_abap_source():
+    assert max(len(ln) for ln in runner.template().splitlines()) < 255
 
 
 def test_template_blocks_alv_from_displaying():
@@ -153,7 +166,7 @@ def test_no_agent_value_ever_becomes_abap_code():
 def test_newline_in_a_value_is_refused():
     """Xuống dòng là thứ DUY NHẤT phá được định dạng: nó đẻ ra một dòng tham
     số giả mà SAP sẽ đọc như thật."""
-    with pytest.raises(ValueError, match="xuống dòng"):
+    with pytest.raises(ValueError, match="line breaks"):
         runner.build_args(TOKEN, "ZPG_DEMO_AI",
                           parameters={"P_X": f"1000\n{runner.MARK} REPORT RSUSR003"})
 
@@ -186,6 +199,16 @@ def test_parse_rows_reads_header_and_data():
     assert r["columns"] == ["BUKRS", "BUTXT"]
     assert r["rows"] == [["1000", "Cong ty A"], ["2000", "Cong ty B"]]
     assert r["truncated"] is True          # total 3 nhưng chỉ có 2 dòng
+
+
+def test_parse_rows_splits_heading_from_column_name():
+    """Dynamic ALV columns (M00001...) carry their set_long_text heading."""
+    out = out_with_token("MCP-ROWS 1\nM00001 Doanh thu T1\tBUKRS\n5\t1000")
+    r = runner.parse_output(out, TOKEN)
+    assert r["columns"] == ["M00001", "BUKRS"]
+    assert r["headings"] == ["Doanh thu T1", ""]
+    text = fmt.report_result({"report": "Z1", **r})
+    assert "M00001 (Doanh thu T1)\tBUKRS" in text
 
 
 def test_parse_not_truncated_when_all_rows_present():
@@ -288,7 +311,7 @@ def test_run_report_stops_when_the_args_write_fails():
     edit_mod.write_source = lambda *a, **k: "Error: co loi cu phap"
     try:
         sess = _sess_ok(runner.template().encode("utf-8"))
-        with pytest.raises(ValueError, match="tham số|tham so"):
+        with pytest.raises(ValueError, match="writing parameters"):
             runner.run_report(sess, "ZPG_DEMO_AI", parameters={"S_BUKRS": "9"})
     finally:
         edit_mod.write_source = orig
@@ -308,3 +331,32 @@ def test_bad_arguments_are_refused_before_anything_is_written():
         assert calls == []
     finally:
         edit_mod.write_source = orig
+
+
+@pytest.mark.parametrize("value, option", [("TG1*", "CP"), ("A+C", "CP"),
+                                           ("TG1", "EQ"), (["1", "9"], "BT"),
+                                           (["TG*"], "CP")])
+def test_wildcard_value_becomes_pattern_like_the_selection_screen(value, option):
+    lines = mcp_lines(runner.build_args(TOKEN, "ZPG_DEMO_AI",
+                                        parameters={"S_MATNR": value}))
+    assert f"SEL S_MATNR S I {option}" in lines
+
+
+def test_classic_list_is_returned_when_there_is_no_alv():
+    out = out_with_token("MCP-NOALV\nLIST\t5\n\nHeader &amp; title\n---")
+    r = runner.parse_output(out, TOKEN)
+    assert r["list_total"] == 5 and r["list"] == ["", "Header & title", "---"]
+    text = fmt.report_result({"report": "Z1", **r})
+    assert "classic list output, 5 lines" in text and "TRUNCATED" in text
+    assert "Header & title" in text
+
+
+def test_error_message_dump_becomes_a_clear_error():
+    from sap_mcp.transport.errors import AdtError
+    err = AdtError(500, "", "Application Server Error 500 Internal Server Error "
+                   "No data for plant 1000 (Message E ZMM 012) Server time: x")
+    r = runner._message_abort(err)
+    assert r["message"] == {"type": "E", "id": "ZMM", "number": "012",
+                            "text": "No data for plant 1000"}
+    assert "E ZMM 012: No data for plant 1000" in fmt.report_result({"report": "Z1", **r})
+    assert runner._message_abort(AdtError(500, "", "Program X not found")) is None

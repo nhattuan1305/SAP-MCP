@@ -29,21 +29,23 @@ async def tool_names(mcp) -> set[str]:
 
 
 @pytest.mark.anyio
-async def test_focused_mode_registers_52_tools(tmp_path):
-    """26 P1 + 6 lõi (dữ liệu, DDIC, exit, điều hướng) + 13 nhóm D + 7 nhóm P = 52."""
+async def test_focused_mode_registers_72_tools(tmp_path):
+    """64 + WriteTextElements, WriteMessageClass, WriteDomain, WriteDataElement, GetAppLog, GetJobLog + CreateTransport + DeleteObject = 72."""
     names = await tool_names(build(tmp_path))
-    assert len(names) == 52
+    assert len(names) == 72
+    assert {"WriteTextElements", "WriteMessageClass", "WriteDomain",
+            "WriteDataElement", "GetAppLog", "GetJobLog"} <= names
     assert "GetSource" in names and "ImportFromFile" in names
     assert "RunReport" in names
-    assert "DeleteObject" not in names
+    assert "DeleteObject" in names
     assert "GetClass" not in names
 
 
 @pytest.mark.anyio
-async def test_expert_mode_registers_68_tools(tmp_path):
-    """41 P1 + 6 lõi (dữ liệu, DDIC, exit, điều hướng) + 13 nhóm D + 8 nhóm P = 68."""
+async def test_expert_mode_registers_85_tools(tmp_path):
+    """79 + the 6 tools added to focused mode = 85."""
     names = await tool_names(build(tmp_path, mode="expert"))
-    assert len(names) == 68
+    assert len(names) == 85
     assert "DeleteObject" in names and "GetClass" in names
     assert "GrepPackage" in names and "DeleteTransport" in names
 
@@ -69,7 +71,7 @@ async def test_core_tools_survive_every_disabled_group(tmp_path):
     names = await tool_names(build(tmp_path, mode="expert",
                                    disabled="C,T,G,GC,R,I,D,H,P,5,U,X,N"))
     assert "GetSource" in names and "WriteSource" in names
-    assert len(names) == 42
+    assert len(names) == 49
 
 
 @pytest.mark.anyio
@@ -88,8 +90,8 @@ async def test_disabling_group_d_removes_every_debug_tool(tmp_path):
 @pytest.mark.anyio
 async def test_group_d_does_not_disturb_the_core_count(tmp_path):
     """Tắt D phải trả về đúng bộ tool của P1, không thừa không thiếu."""
-    assert len(await tool_names(build(tmp_path, disabled="D,P"))) == 32
-    assert len(await tool_names(build(tmp_path, mode="expert", disabled="D,P"))) == 47
+    assert len(await tool_names(build(tmp_path, disabled="D,P"))) == 41
+    assert len(await tool_names(build(tmp_path, mode="expert", disabled="D,P"))) == 54
 
 
 def test_server_exposes_the_debug_manager_for_shutdown(tmp_path):
@@ -124,6 +126,40 @@ def test_api_systems_upsert_and_delete(tmp_path):
 def test_api_upsert_rejects_missing_url(tmp_path):
     with TestClient(build(tmp_path).streamable_http_app()) as client:
         assert client.post("/api/systems", json={"name": "BAD"}).status_code == 400
+
+
+def test_api_systems_lists_whether_a_password_is_saved(tmp_path):
+    with TestClient(build(tmp_path).streamable_http_app()) as client:
+        assert client.get("/api/systems").json()["systems"][0]["has_password"] is False
+
+
+def test_api_exposes_and_saves_allow_delete(tmp_path):
+    with TestClient(build(tmp_path).streamable_http_app()) as client:
+        first = client.get("/api/systems").json()["systems"][0]
+        assert first["allow_delete"] is False
+        assert client.post("/api/systems", json={
+            "name": first["name"], "url": first["url"],
+            "allow_delete": True}).status_code == 200
+        again = client.get("/api/systems").json()["systems"][0]
+        assert again["allow_delete"] is True
+
+
+def test_api_upsert_refuses_non_json_body(tmp_path):
+    """text/plain đi qua không cần preflight CORS — trang lạ sẽ tự thêm hệ được."""
+    with TestClient(build(tmp_path).streamable_http_app()) as client:
+        r = client.post("/api/systems", content=json.dumps(
+            {"name": "EVIL", "url": "https://x", "allow_write": True}),
+            headers={"Content-Type": "text/plain"})
+        assert r.status_code == 415
+        names = [s["name"] for s in client.get("/api/systems").json()["systems"]]
+    assert "EVIL" not in names
+
+
+def test_api_upsert_rejects_non_numeric_timeout(tmp_path):
+    with TestClient(build(tmp_path).streamable_http_app()) as client:
+        r = client.post("/api/systems", json={"name": "QAS", "url": "https://q",
+                                              "timeout": "abc"})
+    assert r.status_code == 400
 
 
 def test_api_test_connection_returns_report(tmp_path):

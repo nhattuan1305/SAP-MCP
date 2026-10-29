@@ -8,7 +8,8 @@ from sap_mcp.tools._registry import ToolContext, make_gate
 from sap_mcp.transport.pool import SessionPool
 
 FOCUSED_READ = {"GetSource", "GetObjectStructure", "GetClassInfo",
-                "GetPackage", "GetFunctionGroup", "SyntaxCheck"}
+                "GetPackage", "GetFunctionGroup", "SyntaxCheck",
+                "GetObjectInfo", "GetTypeHierarchy", "RunATC"}
 EXPERT_READ = {"GetProgram", "GetClass", "GetInterface", "GetInclude",
                "GetFunction", "GetClassInclude"}
 
@@ -133,7 +134,7 @@ def test_syntax_check_tool_formats_messages(tmp_path):
 
     mcp = build(read, handler, tmp_path)
     out = mcp.fns["SyntaxCheck"]("DEV", "PROG", "ztest")
-    assert "1 lỗi" in out and "dòng 7" in out
+    assert "1 error(s)" in out and "line 7" in out
 
 
 def test_grep_packages_accepts_multiple_packages(tmp_path):
@@ -181,13 +182,13 @@ def test_get_source_windows_around_a_symbol(tmp_path):
 def test_get_source_window_warns_it_is_a_fragment(tmp_path):
     mcp = build(read, lambda r: httpx.Response(200, text=WIDE), tmp_path)
     out = mcp.fns["GetSource"]("DEV", "PROG", "zt", from_line=3, to_line=5)
-    assert out.startswith("*") and "ĐÂY LÀ MỘT ĐOẠN" in out
+    assert out.startswith("*") and "THIS IS AN EXCERPT" in out
 
 
 def test_get_source_window_error_does_not_raise(tmp_path):
     mcp = build(read, lambda r: httpx.Response(200, text=WIDE), tmp_path)
     out = mcp.fns["GetSource"]("DEV", "PROG", "zt", around="khong_co_dau")
-    assert out.startswith("Error:") and "không thấy" in out
+    assert out.startswith("Error:") and "not found" in out
 
 
 def test_get_package_says_when_it_stopped_early(tmp_path):
@@ -210,7 +211,7 @@ def test_get_package_says_when_it_stopped_early(tmp_path):
     out = mcp.fns["GetPackage"]("DEV", "ZBIG", max_objects=3)
     assert out.count("ZCL_") == 3
     # Cắt mà không nói là để agent tin rằng nó đã thấy hết package.
-    assert "dừng ở 3 object" in out
+    assert "stopped at 3 objects" in out
 
 
 def test_get_package_stays_silent_when_nothing_was_cut(tmp_path):
@@ -228,7 +229,7 @@ def test_get_package_stays_silent_when_nothing_was_cut(tmp_path):
         return httpx.Response(200, content=body)
 
     mcp = build(read, handler, tmp_path)
-    assert "dừng ở" not in mcp.fns["GetPackage"]("DEV", "ZSMALL")
+    assert "stopped at" not in mcp.fns["GetPackage"]("DEV", "ZSMALL")
 
 
 def test_get_source_reads_by_uri_from_search(tmp_path):
@@ -248,3 +249,19 @@ def test_get_source_needs_uri_or_type_and_name(tmp_path):
     mcp = build(read, lambda r: httpx.Response(200, text="x"), tmp_path)
     out = mcp.fns["GetSource"]("DEV", name="ZX")
     assert out.startswith("Error:") and "uri" in out
+
+
+def test_class_info_falls_back_to_interface(tmp_path):
+    meta = (b'<intf:abapInterface xmlns:intf="http://www.sap.com/adt/oo/interfaces"'
+            b' xmlns:adtcore="http://www.sap.com/adt/core" adtcore:name="IF_X"/>')
+
+    def handler(r):
+        if "/oo/classes/" in r.url.path:
+            return httpx.Response(404, text="Resource CLASS if_x does not exist")
+        if r.url.path.endswith("/objectstructure"):
+            return httpx.Response(200, content=b"")
+        return httpx.Response(200, content=meta)
+
+    mcp = build(read, handler, tmp_path)
+    assert mcp.fns["GetClassInfo"]("DEV", "if_x").startswith("IF_X (interface)")
+    assert mcp.fns["GetObjectStructure"]("DEV", "if_x") == "(no components)"

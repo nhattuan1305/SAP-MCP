@@ -31,7 +31,7 @@ def search_objects(session: AdtSession, query: str,
     resp = session.get(f"{uri.ADT}/repository/informationsystem/search",
                        params={"operation": "quickSearch", "query": query,
                                "maxResults": max_results},
-                       action=f"tìm {query!r}")
+                       action=f"searching {query!r}")
     out = []
     for el in iter_named(resp.content, "objectReference"):
         a = attrs(el)
@@ -108,15 +108,23 @@ def list_package(session: AdtSession, package: str,
                             params={"parent_type": "DEVC/K",
                                     "parent_name": pkg,
                                     "withShortDescriptions": "true"},
-                            action=f"liệt kê package {pkg}")
+                            action=f"listing package {pkg}")
+        nodes = parse_nodestructure(resp.content)
+        if not nodes and not visited - {pkg}:
+            _require(session, "DEVC", pkg)
         subpackages = []
-        for obj in parse_nodestructure(resp.content):
+        for obj in nodes:
             if len(result) >= limit:
                 return
             if recursive and obj["type"] == "DEVC/K":
                 subpackages.append(obj["name"])
             if keep and not keep(obj):
                 continue
+            # On NW 758 SAP shifts the descriptions of a mixed-type package by
+            # a few rows ($TMP on DEV: ZCL_MCP_RUNNER got a package's text),
+            # with or without withShortDescriptions. A wrong label misleads
+            # more than none; SearchObject returns correct ones.
+            obj["description"] = ""
             obj["package"] = pkg
             result.append(obj)
         # Đi xuống SAU khi liệt kê hết tầng này: đệ quy ngay giữa vòng lặp làm
@@ -135,7 +143,7 @@ def grep_source(name: str, source: str, pattern: str,
     try:
         rx = re.compile(pattern, re.IGNORECASE if ignore_case else 0)
     except re.error as e:
-        raise ValueError(f"regex {pattern!r} không hợp lệ: {e}") from e
+        raise ValueError(f"invalid regex {pattern!r}: {e}") from e
     out = []
     for idx, line in enumerate(source.splitlines(), start=1):
         if rx.search(line):
@@ -191,9 +199,13 @@ def grep_package(session: AdtSession, package: str, pattern: str,
     is recorded in `capped` so the caller knows coverage is partial.
     """
     limit = max(1, int(max_objects))
-    objects = list_package(
-        session, package, recursive, limit + 1,   # +1 tells "more exist"
-        keep=lambda o: bool(o["uri"]) and _has_source(o["type"], o["uri"]))
+    try:
+        objects = list_package(
+            session, package, recursive, limit + 1,   # +1 tells "more exist"
+            keep=lambda o: bool(o["uri"]) and _has_source(o["type"], o["uri"]))
+    except ValueError as e:   # missing package: report it, other packages go on
+        return {"hits": [], "scanned": 0, "capped": [],
+                "failed": [{"uri": f"package {package.upper()}", "error": str(e)}]}
     result = grep_objects(session, [o["uri"] for o in objects[:limit]],
                           pattern, ignore_case)
     if len(objects) > limit:
@@ -208,5 +220,21 @@ def function_group(session: AdtSession, group: str) -> list[dict]:
                         params={"parent_type": "FUGR/F",
                                 "parent_name": group.upper(),
                                 "withShortDescriptions": "true"},
-                        action=f"liệt kê function group {group.upper()}")
-    return parse_nodestructure(resp.content)
+                        action=f"listing function group {group.upper()}")
+    rows = parse_nodestructure(resp.content)
+    if not rows:
+        _require(session, "FUGR", group)
+    return rows
+
+
+def _require(session: AdtSession, object_type: str, name: str) -> None:
+    """An empty listing looks the same for an empty and a missing object
+    (nodestructure answers 200 with no body); only the object's own URI tells."""
+    label = {"DEVC": "package", "FUGR": "function group"}[object_type]
+    try:
+        session.get(uri.root_path(object_type, name),
+                    action=f"checking {label} {name.upper()}")
+    except AdtError as e:
+        if e.status == 404:
+            raise ValueError(f"{label} {name.upper()} not found") from e
+        raise

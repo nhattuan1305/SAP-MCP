@@ -3,12 +3,13 @@ rem ============================================================
 rem  SAP-MCP - khoi dong MCP server + web admin
 rem
 rem  Cach dung:
-rem      run.bat                 cong 8766, che do focused (52 tool)
+rem      run.bat                 cong 8766, che do focused (72 tool)
 rem      run.bat 8767            doi cong
-rem      run.bat 8767 expert     doi cong + bat het 41 tool
+rem      run.bat 8767 expert     doi cong + bat het 85 tool
 rem
 rem  Bien moi truong ghi de duoc: SAP_MCP_PORT, SAP_MCP_MODE,
-rem  SAP_MCP_SYSTEMS, SAP_MCP_DISABLED_GROUPS
+rem  SAP_MCP_SYSTEMS, SAP_MCP_DISABLED_GROUPS,
+rem  SAP_MCP_HOST + SAP_MCP_TOKEN (mo cho may khac trong LAN)
 rem ============================================================
 setlocal
 

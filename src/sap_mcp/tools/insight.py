@@ -1,17 +1,10 @@
-# src/sap_mcp/tools/insight.py
-"""Tool lõi: đọc dữ liệu bảng, và điều hướng mã nguồn.
-
-Không thuộc nhóm nào nên luôn được bật — chúng chỉ ĐỌC, và là hai việc phải
-làm nhiều nhất khi lần theo một vấn đề: "dữ liệu thật đang ra sao" và "chỗ này
-định nghĩa ở đâu / còn ai dùng".
-"""
 from ..adt import ddic, exits, navigate, query
+from ..transport.errors import AdtError
 from . import format as fmt
 from ._registry import ToolContext, call
 
-# SAP's own message never suggests the right name, and is in the logon language.
-_QUERY_HINT = ("\n(Gợi ý: chưa chắc tên bảng/cột thì gọi GetTableStructure. "
-               "Lỗi bằng tiếng khác thì gọi lại với hệ 'HỆ:EN'.)")
+_QUERY_HINT = ("\n(Hint: if you are unsure of a table/column name, call GetTableStructure. "
+               "If the error is in another language, call again with system 'SYS:EN'.)")
 
 
 def _hinted(out: str) -> str:
@@ -23,28 +16,32 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     @tool("RunQuery")
     def run_query(system: str, sql: str,
                   max_rows: int = query.DEFAULT_ROWS) -> str:
-        """Chạy một câu Open SQL SELECT và trả về bảng kết quả.
+        """Run an Open SQL SELECT statement and return the result table.
 
-        Chỉ SELECT (hoặc WITH). SAP tự từ chối mọi lệnh ghi ở endpoint này,
-        nên không có đường nào từ đây sửa được dữ liệu.
+        SELECT (or WITH) only. SAP itself rejects any write statement at this
+        endpoint, so there is no way to modify data from here.
 
-        Dùng cú pháp Open SQL của SAP, không phải SQL gốc của CSDL. Ví dụ:
+        Use SAP Open SQL syntax, not the database's native SQL. Example:
         SELECT bukrs, butxt FROM t001 WHERE land1 = 'DE'
 
-        Chưa chắc tên cột thì gọi GetTableStructure trước. SAP từ chối:
-        literal xuống dòng, một cột/alias xuất hiện hai lần trong SELECT.
-        Tối đa 500 dòng — cần đếm thì dùng COUNT( * ) / GROUP BY.
-        Dữ liệu đi theo client: hệ 'NDK:410' đọc client 410 của hệ NDK.
+        If unsure of column names, call GetTableStructure first. SAP rejects:
+        literals containing line breaks, and a column/alias appearing twice in
+        the SELECT list. Maximum 500 rows; to count, use COUNT( * ) / GROUP BY.
+        Data is client-dependent: system 'DEV:200' reads client 200 of DEV.
+        Amounts (CURR) are converted to the currency's real decimal places
+        when the SELECT includes the matching currency column (e.g. WSL
+        together with RWCUR); otherwise the result carries a note.
         """
         return _hinted(call(ctx, system, lambda s: fmt.table_data(
-            query.run_query(s, sql, max_rows),
-            f", tăng max_rows (trần {query.MAX_ROWS})")))
+            query.display_amounts(s, query.run_query(s, sql, max_rows)),
+            f", increase max_rows (limit {query.MAX_ROWS})")))
 
     @tool("GetTableStructure")
     def get_table_structure(system: str, table: str) -> str:
-        """Cột của một bảng/structure DDIC: khoá, kiểu, độ dài, data element,
-        check table, mô tả (ưu tiên tiếng Anh). Cho biết bảng có theo client
-        hay không. Gọi trước RunQuery để khỏi đoán tên cột.
+        """Columns of a DDIC table/structure/view or CDS view/entity: key, type,
+        length, data element, check table, description (English preferred).
+        Shows whether the table is client-dependent. Call it before RunQuery
+        so you don't have to guess column names.
         """
         return call(ctx, system, lambda s: fmt.table_structure(
             ddic.table_structure(s, table), system))
@@ -52,13 +49,13 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     @tool("FindExitRegistrations")
     def find_exit_registrations(system: str, name: str,
                                 max_rows: int = query.DEFAULT_ROWS) -> str:
-        """Một tên đang được đăng ký làm BTE / BAdI / customer exit ở đâu.
+        """Where a name is registered as a BTE / BAdI / customer exit.
 
-        Where-used (FindReferences) KHÔNG thấy các chỗ gọi động này. name có
-        thể là function module, class, BTE event/process, BAdI definition
-        hoặc implementation, enhancement — tool hỏi cả hai chiều trong
+        Where-used (FindReferences) does NOT see these dynamic calls. name can
+        be a function module, class, BTE event/process, BAdI definition or
+        implementation, or enhancement. The tool queries both directions in
         TBE31/32/34, TPS31/32/34, SXC_EXIT, SXC_CLASS, ENHOBJ, MODSAP, MODACT.
-        Nhận '*' làm ký tự đại diện, ví dụ 'Z_FI_*'.
+        Accepts '*' as a wildcard, e.g. 'Z_FI_*'.
         """
         return call(ctx, system, lambda s: fmt.registrations(
             exits.registrations(s, name, max_rows), name))
@@ -67,41 +64,57 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     def get_table_contents(system: str, table: str,
                            max_rows: int = query.DEFAULT_ROWS,
                            where: str = "", columns: str = "") -> str:
-        """Nội dung một bảng, không phải tự viết SQL.
+        """Contents of a table, without writing SQL yourself.
 
-        where nhận mệnh đề Open SQL không có từ khoá WHERE, ví dụ
-        "land1 = 'DE'". columns là danh sách cách nhau dấu phẩy, mặc định là *.
+        where takes an Open SQL condition without the WHERE keyword, e.g.
+        "land1 = 'DE'". columns is a comma-separated list, default *.
         """
         return _hinted(call(ctx, system, lambda s: fmt.table_data(
-            query.table_contents(s, table, max_rows, where, columns),
-            f", tăng max_rows (trần {query.MAX_ROWS})")))
+            query.display_amounts(
+                s, query.table_contents(s, table, max_rows, where, columns)),
+            f", increase max_rows (limit {query.MAX_ROWS})")))
 
     @tool("FindDefinition")
     def find_definition(system: str, object_type: str, name: str,
                         symbol: str = "", line: int = 0, column: int = 0,
                         occurrence: int = 1) -> str:
-        """Ký hiệu tại một vị trí trong source là gì, và định nghĩa ở đâu.
+        """What the symbol at a position in the source is, and where it is defined.
 
-        Cách gọn nhất là đưa `symbol`: server tự tìm lần xuất hiện thứ
-        `occurrence` của nó trong source (bỏ qua dòng chú thích) rồi giải tại
-        đó. Hoặc đưa thẳng line/column nếu đã biết.
+        The simplest way is to pass `symbol`: the server finds its
+        `occurrence`-th appearance in the source (skipping comment lines) and
+        resolves it there. Or pass line/column directly if you know them.
 
-        Trả về loại, tên, mô tả ngắn và danh sách thành phần — dùng GetSource
-        để đọc tiếp phần thân.
+        Returns the kind, name, short description and list of components.
+        Use GetSource to read the body.
         """
         return call(ctx, system, lambda s: fmt.definition(
             navigate.find_definition(s, object_type, name, symbol, line,
                                      column, occurrence)))
 
     @tool("FindReferences")
-    def find_references(system: str, object_type: str, name: str) -> str:
-        """Nơi nào đang dùng object này (where-used).
+    def find_references(system: str, object_type: str, name: str,
+                        max_results: int = 100, snippets: bool = True) -> str:
+        """Where this object is used (where-used list).
 
-        SAP trả về cả nút gom nhóm (package, function group) để dựng cây; chỉ
-        những mục có thông tin sử dụng mới được tính là chỗ dùng thật.
+        SAP also returns grouping nodes (package, function group) to build a
+        tree; only entries that carry usage information count as real usages.
+        Shows up to max_results usages, plus the total count and the places
+        with the most usages. snippets=True also prints the code line at each
+        usage (line number: code), which is usually enough to avoid calling
+        GetSource on each object.
 
-        Chỉ thấy lời gọi tĩnh. Không ai gọi mà code vẫn chạy (BTE, BAdI,
-        customer exit, CALL FUNCTION (biến)) → FindExitRegistrations.
+        Only static calls are found. If nothing calls it but the code still
+        runs (BTE, BAdI, customer exit, CALL FUNCTION (variable)), use
+        FindExitRegistrations.
         """
-        return call(ctx, system, lambda s: fmt.references(
-            navigate.find_references(s, object_type, name)))
+        def run(s):
+            result = navigate.find_references(s, object_type, name)
+            code = {}
+            if snippets:
+                shown = (result.get("usages") or [])[:max(1, int(max_results))]
+                try:
+                    code = navigate.usage_snippets(s, [u["ident"] for u in shown])
+                except AdtError:
+                    code = {}
+            return fmt.references(result, max_results, code)
+        return call(ctx, system, run)

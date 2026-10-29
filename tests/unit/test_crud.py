@@ -162,6 +162,43 @@ def test_create_posts_to_collection_with_transport():
     assert "ZCL_A" in seen["body"]
 
 
+@pytest.mark.parametrize("code,ct", [
+    ("TABL", "application/vnd.sap.adt.tables.v2+xml"),
+    ("STRU", "application/vnd.sap.adt.structures.v2+xml"),
+    ("DTEL", "application/vnd.sap.adt.dataelements.v2+xml"),
+    ("DOMA", "application/vnd.sap.adt.domains.v2+xml"),
+    ("DDLS", "application/vnd.sap.adt.ddlSource+xml"),
+    ("DDLX", "application/vnd.sap.adt.ddic.ddlx.v1+xml"),
+    ("SRVD", "application/vnd.sap.adt.ddic.srvd.v1+xml"),
+])
+def test_create_ddic_sends_accept_equal_to_content_type(code, ct):
+    """Measured on DEV 758: Accept application/xml -> 406 for these."""
+    seen = {}
+
+    def handler(request):
+        if csrf(request):
+            return httpx.Response(200, headers={"x-csrf-token": "T"})
+        seen["ct"] = request.headers.get("content-type", "")
+        seen["accept"] = request.headers.get("accept", "")
+        return httpx.Response(201)
+
+    crud.create(sess(handler), code, "zmcp_x", "$TMP", "d")
+    assert seen["ct"] == ct and seen["accept"] == ct
+
+
+def test_create_non_ddic_keeps_xml_accept():
+    seen = {}
+
+    def handler(request):
+        if csrf(request):
+            return httpx.Response(200, headers={"x-csrf-token": "T"})
+        seen["accept"] = request.headers.get("accept", "")
+        return httpx.Response(201)
+
+    crud.create(sess(handler), "PROG", "zmcp_x", "$TMP", "d")
+    assert seen["accept"] == "application/xml"
+
+
 def test_exists_true_and_false():
     def found(request):
         return httpx.Response(200, content=b"<x/>")
@@ -188,18 +225,73 @@ def test_exists_false_only_on_404():
     assert crud.exists(sess(handler), "CLAS", "zcl_a") is False
 
 
-def test_delete_sends_lock_handle():
+CHECK_REFUSED = b"""<?xml version="1.0" encoding="utf-8"?><del:checkResponse
+ xmlns:del="http://www.sap.com/adt/deletion"><del:object
+ del:externalStrongReferences="1" del:externalWeakReferences="2"
+ del:isDeletable="false" adtcore:name="ZMCP_X" adtcore:packageName="ZPKG"
+ xmlns:adtcore="http://www.sap.com/adt/core"><del:lockingTransport>
+ <del:recording>true</del:recording><del:lockingTransport>
+ <del:trkorr>DEVK900123</del:trkorr></del:lockingTransport></del:lockingTransport>
+ <del:message del:type="E"><del:text>Used by 1 other DDIC object</del:text></del:message>
+ <del:message del:type="S"><del:text/></del:message></del:object></del:checkResponse>"""
+
+
+def deletion_result(deleted: bool, text: str = "") -> bytes:
+    flag = "true" if deleted else "false"
+    return (f'<?xml version="1.0" encoding="utf-8"?><del:deletionResult '
+            f'xmlns:del="http://www.sap.com/adt/deletion"><del:object '
+            f'del:isDeleted="{flag}"><del:message del:type="E"><del:text>{text}'
+            f'</del:text></del:message></del:object></del:deletionResult>'
+            ).encode()
+
+
+def test_parse_deletion_reads_verdict_refs_transport_and_messages():
+    assert crud.parse_deletion(CHECK_REFUSED) == {
+        "ok": False, "strong": 1, "weak": 2, "transport": "DEVK900123",
+        "messages": [("E", "Used by 1 other DDIC object")]}
+    assert crud.parse_deletion(b"<nope/>") is None
+
+
+def test_check_deletion_posts_object_uri():
     seen = {}
 
     def handler(request):
         if csrf(request):
             return httpx.Response(200, headers={"x-csrf-token": "T"})
-        if request.method == "POST":
-            return httpx.Response(200, content=LOCK_OK)
-        seen["method"] = request.method
-        seen["url"] = str(request.url)
-        return httpx.Response(200)
+        seen["path"] = request.url.path
+        seen["ct"] = request.headers["content-type"]
+        seen["body"] = request.content.decode()
+        return httpx.Response(200, content=CHECK_REFUSED)
 
-    crud.delete(sess(handler), "CLAS", "zcl_a")
-    assert seen["method"] == "DELETE"
-    assert "lockHandle=LH-42" in seen["url"]
+    verdict = crud.check_deletion(sess(handler), "FUNC", "z_fm", "zgroup")
+    assert seen["path"] == "/sap/bc/adt/deletion/check"
+    assert seen["ct"] == crud.DELETION_CHECK_TYPE
+    assert ('adtcore:uri="/sap/bc/adt/functions/groups/ZGROUP/fmodules/Z_FM"'
+            in seen["body"])
+    assert verdict["ok"] is False
+
+
+def test_delete_uses_deletion_api_with_transport_and_no_lock():
+    seen = []
+
+    def handler(request):
+        if csrf(request):
+            return httpx.Response(200, headers={"x-csrf-token": "T"})
+        seen.append((request.method, request.url.path, request.content.decode()))
+        return httpx.Response(200, content=deletion_result(True))
+
+    crud.delete(sess(handler), "CLAS", "zcl_a", transport="devk900123")
+    assert [(m, p) for m, p, _ in seen] == [("POST", "/sap/bc/adt/deletion/delete")]
+    body = seen[0][2]
+    assert 'adtcore:uri="/sap/bc/adt/oo/classes/ZCL_A"' in body
+    assert "<del:transportNumber>DEVK900123</del:transportNumber>" in body
+
+
+def test_delete_raises_when_sap_does_not_delete():
+    def handler(request):
+        if csrf(request):
+            return httpx.Response(200, headers={"x-csrf-token": "T"})
+        return httpx.Response(200, content=deletion_result(False, "ZCL_A does not exist"))
+
+    with pytest.raises(AdtError, match="ZCL_A does not exist"):
+        crud.delete(sess(handler), "CLAS", "zcl_a")

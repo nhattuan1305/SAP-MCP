@@ -1,11 +1,11 @@
 # src/sap_mcp/adt/crud.py
 """Lock/unlock, tạo và xoá object ADT."""
-from xml.sax.saxutils import quoteattr
+from xml.sax.saxutils import escape, quoteattr
 
-from ..transport.errors import AdtError, raise_for
+from ..transport.errors import LOCK_EXCEPTIONS, AdtError, raise_for
 from ..transport.session import AdtSession
 from . import uri
-from .xmlutil import iter_named
+from .xmlutil import attrs, iter_named, localname
 
 LOCK_ACCEPT = ("application/vnd.sap.as+xml;charset=UTF-8;"
                "dataname=com.sap.adt.lock.result")
@@ -35,11 +35,15 @@ CREATE_ROOTS = {
              'xmlns:srvb="http://www.sap.com/adt/ddic/ServiceBindings"'),
     "DEVC": ("pak:package", 'xmlns:pak="http://www.sap.com/adt/packages"'),
     "TABL": ("blue:blueSource", 'xmlns:blue="http://www.sap.com/wbobj/blue"'),
+    "STRU": ("blue:blueSource", 'xmlns:blue="http://www.sap.com/wbobj/blue"'),
     "DTEL": ("blue:wbobj",
              'xmlns:blue="http://www.sap.com/wbobj/dictionary/dtel"'),
     "DOMA": ("domain:domain",
              'xmlns:domain="http://www.sap.com/dictionary/domain"'),
 }
+
+
+DDIC_STRICT_ACCEPT = {"TABL", "STRU", "DTEL", "DOMA", "DDLS", "DDLX", "SRVD"}
 
 
 def parse_lock_handle(data: bytes) -> str:
@@ -52,13 +56,13 @@ def lock(session: AdtSession, object_type: str, name: str,
          parent: str | None = None) -> str:
     """Lấy lock MODIFY. Ném AdtError nếu object đang bị khoá nơi khác."""
     path = uri.root_path(object_type, name, parent)
-    action = f"khoá {uri.kind(object_type).code} {name.upper()}"
+    action = f"locking {uri.kind(object_type).code} {name.upper()}"
     resp = session.post(path, accept=LOCK_ACCEPT, stateful=True,
                         params={"_action": "LOCK", "accessMode": "MODIFY"},
                         action=action)
     handle = parse_lock_handle(resp.content)
     if not handle:
-        raise AdtError(resp.status_code, "", "SAP không trả lock handle",
+        raise AdtError(resp.status_code, "", "SAP returned no lock handle",
                        session.system.name, action)
     return handle
 
@@ -80,6 +84,27 @@ def unlock(session: AdtSession, object_type: str, name: str, handle: str,
         return False
 
 
+def is_unlocked(session: AdtSession, object_type: str, name: str,
+                parent: str | None = None) -> bool:
+    """True if a separate session can lock the object, i.e. nobody holds it.
+
+    SAP answers 200 to UNLOCK whatever handle is sent (measured on 758), so
+    the status of the unlock call proves nothing.
+    """
+    probe = AdtSession(session.system)
+    try:
+        handle = lock(probe, object_type, name, parent)
+    except AdtError as e:
+        if e.code in LOCK_EXCEPTIONS:
+            return False
+        raise
+    else:
+        unlock(probe, object_type, name, handle, parent)
+        return True
+    finally:
+        probe.close()
+
+
 def build_creation_body(object_type: str, name: str, package: str,
                         description: str, language: str = "EN",
                         service_definition: str | None = None,
@@ -87,7 +112,7 @@ def build_creation_body(object_type: str, name: str, package: str,
     """Payload XML tạo object mới."""
     k = uri.kind(object_type)
     if not k.creatable:
-        raise ValueError(f"không tạo được object type {k.code} qua P1")
+        raise ValueError(f"object type {k.code} cannot be created with this tool")
     root, ns = CREATE_ROOTS[k.code]
     obj = name.strip().upper()
     pkg = package.strip().upper()
@@ -104,7 +129,7 @@ def build_creation_body(object_type: str, name: str, package: str,
         head += ' srvd:srvdSourceType="S"'
     if k.code == "SRVB":
         if not service_definition:
-            raise ValueError("SRVB bắt buộc có service_definition")
+            raise ValueError("SRVB requires service_definition")
         head += (f' srvb:services={quoteattr(service_definition.upper())}'
                  f' srvb:bindingtype="odata"'
                  f' srvb:version={quoteattr(binding_version)}')
@@ -127,8 +152,10 @@ def create(session: AdtSession, object_type: str, name: str, package: str,
     if k.parent_param:
         path = f"{uri.ADT}/{k.collection}/{(parent or '').upper()}/fmodules"
     params = {"corrNr": transport} if transport else None
-    session.post(path, body=body, content_type=k.content_type, params=params,
-                 action=f"tạo {k.code} {name.upper()}")
+    # DDIC collections answer 406 unless Accept equals their own content type.
+    accept = k.content_type if k.code in DDIC_STRICT_ACCEPT else "application/xml"
+    session.post(path, body=body, content_type=k.content_type, accept=accept,
+                 params=params, action=f"creating {k.code} {name.upper()}")
 
 
 def exists(session: AdtSession, object_type: str, name: str,
@@ -145,22 +172,75 @@ def exists(session: AdtSession, object_type: str, name: str,
     if resp.status_code == 404:
         return False
     raise_for(resp.status_code, resp.content, session.system.name,
-              f"kiểm tra {uri.kind(object_type).code} {name.upper()}")
+              f"checking {uri.kind(object_type).code} {name.upper()}")
+
+
+# ADT deletion API, the one Eclipse's Delete uses. Needs no lock and answers
+# 200 with a per-object verdict plus SAP's own reasons (measured on 758).
+DELETION_NS = ('xmlns:del="http://www.sap.com/adt/deletion" '
+               'xmlns:adtcore="http://www.sap.com/adt/core"')
+DELETION_CHECK_TYPE = "application/vnd.sap.adt.deletion.check.request.v1+xml"
+DELETION_TYPE = "application/vnd.sap.adt.deletion.request.v1+xml"
+
+
+def parse_deletion(data: bytes) -> dict | None:
+    """First del:object of a check/delete response, or None."""
+    for el in iter_named(data, "object"):
+        a = attrs(el)
+        messages = [(attrs(m).get("type", ""), "".join(m.itertext()).strip())
+                    for m in el.iter() if localname(m.tag) == "message"]
+        return {
+            "ok": (a.get("isDeletable") or a.get("isDeleted")) == "true",
+            "strong": int(a.get("externalStrongReferences") or 0),
+            "weak": int(a.get("externalWeakReferences") or 0),
+            "transport": next((t.text.strip() for t in el.iter()
+                               if localname(t.tag) == "trkorr"
+                               and (t.text or "").strip()), ""),
+            "messages": [(t, text) for t, text in messages if text],
+        }
+    return None
+
+
+def _deletion(session: AdtSession, step: str, inner: str, content_type: str,
+              action: str) -> dict:
+    root = "checkRequest" if step == "check" else "deletionRequest"
+    body = (f'<?xml version="1.0" encoding="UTF-8"?><del:{root} {DELETION_NS}>'
+            f'{inner}</del:{root}>')
+    resp = session.post(f"{uri.ADT}/deletion/{step}", body=body,
+                        content_type=content_type, accept="*/*", action=action)
+    result = parse_deletion(resp.content)
+    if result is None:
+        raise AdtError(resp.status_code, "", "SAP returned no deletion result",
+                       session.system.name, action)
+    return result
+
+
+def check_deletion(session: AdtSession, object_type: str, name: str,
+                   parent: str | None = None) -> dict:
+    """Ask SAP whether the object may be deleted. Read-only."""
+    path = uri.root_path(object_type, name, parent)
+    return _deletion(session, "check",
+                     f"<del:object adtcore:uri={quoteattr(path)}/>",
+                     DELETION_CHECK_TYPE,
+                     f"checking deletion of {uri.kind(object_type).code} "
+                     f"{name.upper()}")
 
 
 def delete(session: AdtSession, object_type: str, name: str,
-           transport: str | None = None, parent: str | None = None) -> None:
-    """Xoá object — lock rồi DELETE, luôn unlock ở finally."""
-    handle = lock(session, object_type, name, parent)
-    params = {"lockHandle": handle}
-    if transport:
-        params["corrNr"] = transport
-    try:
-        session.delete(uri.root_path(object_type, name, parent),
-                       params=params, stateful=True,
-                       action=f"xoá {uri.kind(object_type).code} {name.upper()}")
-    finally:
-        unlock(session, object_type, name, handle, parent)
+           transport: str | None = None, parent: str | None = None) -> dict:
+    """Delete the object via the deletion API. Raises AdtError if SAP refuses."""
+    path = uri.root_path(object_type, name, parent)
+    action = f"deleting {uri.kind(object_type).code} {name.upper()}"
+    tr = (f"<del:transportNumber>{escape(transport.strip().upper())}"
+          f"</del:transportNumber>" if transport else "<del:transportNumber/>")
+    result = _deletion(session, "delete",
+                       f"<del:object adtcore:uri={quoteattr(path)}>{tr}"
+                       f"</del:object>", DELETION_TYPE, action)
+    if not result["ok"]:
+        reason = "; ".join(t for _, t in result["messages"]) or "no reason given"
+        raise AdtError(200, "", f"SAP did not delete the object: {reason}",
+                       session.system.name, action)
+    return result
 
 
 # Collection /sap/bc/adt/packages nhận cả v1 lẫn v2, nhưng KHÔNG chấp nhận
@@ -213,4 +293,4 @@ def create_package(session: AdtSession, name: str, description: str,
     session.post(f"{uri.ADT}/packages", body=body,
                  accept=PACKAGE_CONTENT_TYPE,
                  content_type=PACKAGE_CONTENT_TYPE,
-                 params=params, action=f"tạo package {name.upper()}")
+                 params=params, action=f"creating package {name.upper()}")

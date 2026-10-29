@@ -10,6 +10,7 @@
     "allow_write": true,
     "write_packages": ["Z*", "$TMP"],
     "require_transport": true,
+    "allow_delete": false,
     "allow_debug": false,
     "debug_timeout": 1800,
     "debug_listen_seconds": 300

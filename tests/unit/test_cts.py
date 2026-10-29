@@ -65,6 +65,9 @@ def test_list_transports_filters_to_modifiable_workbench():
     assert len(rows) == 2
     assert "targets=true" in seen["url"]
     assert "DEVUSER" in seen["url"]
+    # trfunction/trstatus are silently ignored by SAP (empty list on DEV).
+    assert "requestType=K" in seen["url"]
+    assert "requestStatus=D" in seen["url"]
 
 
 def test_build_transport_body():
@@ -82,10 +85,13 @@ def test_create_transport_returns_number():
         if csrf(request):
             return httpx.Response(200, headers={"x-csrf-token": "T"})
         seen["body"] = request.content.decode()
+        seen["accept"] = request.headers.get("accept")
         return httpx.Response(200, content=CREATED)
 
     assert cts.create_transport(sess(handler), "Mới") == "DEVK900999"
     assert "newrequest" in seen["body"]
+    # SAP answers 406 to any other Accept (measured on DEV).
+    assert seen["accept"] == "application/vnd.sap.adt.transportorganizer.v1+xml"
 
 
 def test_create_transport_without_number_raises():
@@ -98,7 +104,7 @@ def test_create_transport_without_number_raises():
         cts.create_transport(sess(handler), "Mới")
         assert False, "phải ném AdtError"
     except Exception as e:
-        assert "số transport" in str(e)
+        assert "no transport number" in str(e)
 
 
 def test_release_transport_posts_newreleasejobs():

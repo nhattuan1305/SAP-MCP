@@ -21,6 +21,9 @@ class System:
     write_packages: list[str] | None = None
     write_objects: list[str] | None = None
     require_transport: bool = True
+    # Separate from allow_write: a delete cannot be undone from the tool, so a
+    # system that lets the agent write code does not let it delete by default.
+    allow_delete: bool = False
     # Tách khỏi allow_write: RunClass thực thi ABAP tuỳ ý. Nó không ghi source
     # nên allow_write không chạm tới, nhưng code chạy được có thể xoá dữ liệu,
     # gọi RFC, gửi mail — hậu quả lớn hơn một lần ghi rất nhiều.
@@ -39,7 +42,7 @@ class System:
     @classmethod
     def from_dict(cls, name: str, d: dict) -> "System":
         if "url" not in d:
-            raise ValueError(f"hệ {name!r} thiếu trường bắt buộc 'url'")
+            raise ValueError(f"system {name!r} is missing the required field 'url'")
         kwargs = {"name": name, "url": d["url"]}
         for key, default in _DEFAULTS.items():
             kwargs[key] = d.get(key, default)
@@ -82,7 +85,7 @@ class SystemRegistry:
             with open(self._path, encoding="utf-8") as f:
                 raw = json.load(f)
         except json.JSONDecodeError as e:
-            raise ValueError(f"{self._path} không phải JSON hợp lệ: {e}") from e
+            raise ValueError(f"{self._path} is not valid JSON: {e}") from e
         self._systems = {n: System.from_dict(n, d) for n, d in raw.items()}
 
     def _save(self) -> None:

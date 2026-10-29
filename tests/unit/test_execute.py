@@ -92,6 +92,35 @@ def test_run_unit_tests_separates_pass_from_fail():
     assert rows[1]["ok"] is False and "Sai ket qua" in rows[1]["message"]
 
 
+def test_unit_run_details_and_tolerable_alerts():
+    xml = UNIT_XML.replace(
+        b"<title>Sai ket qua</title>",
+        b'<title>Sai ket qua</title><details><detail text="Expected [5] '
+        b'Actual [4]"/></details><stack><stackEntry adtcore:description='
+        b'"Include: CCAU Line: 13" xmlns:adtcore="http://www.sap.com/adt/core"/>'
+        b"</stack>").replace(
+        b'<testMethod adtcore:name="TEST_OK" '
+        b'xmlns:adtcore="http://www.sap.com/adt/core"/>',
+        b'<testMethod adtcore:name="TEST_OK" '
+        b'xmlns:adtcore="http://www.sap.com/adt/core"><alerts><alert '
+        b'kind="warning" severity="tolerable"><title>No RISK LEVEL</title>'
+        b"</alert></alerts></testMethod>")
+    sent = {}
+
+    def handler(request):
+        if csrf(request):
+            return httpx.Response(200, headers={"x-csrf-token": "T"})
+        sent["body"] = request.content.decode()
+        return httpx.Response(200, content=xml)
+
+    rows = execute.run_unit_tests(sess(handler), "CLAS", "zcl_a")
+    assert rows[0]["ok"] is True and "No RISK LEVEL" in rows[0]["message"]
+    assert "Expected [5] Actual [4]" in rows[1]["message"]
+    assert "Line: 13" in rows[1]["message"]
+    # Without explicit risk levels SAP selects no test at all (758).
+    assert '<testRiskLevels harmless="true"' in sent["body"]
+
+
 def test_legitimate_output_containing_error_words_is_not_a_failure():
     """Output hợp lệ của class KHÔNG được coi là lỗi chỉ vì chứa chữ nhạy cảm.
 

@@ -192,7 +192,7 @@ def test_guard_turns_every_exception_into_a_string():
     assert guard("DEV", lambda: "OK") == "OK"
     assert guard("DEV", lambda: (_ for _ in ()).throw(ValueError("hong"))) == "Error: hong"
     out = guard("DEV", lambda: (_ for _ in ()).throw(KeyError("x")))
-    assert out.startswith("Error: lỗi nội bộ") and "KeyError" in out
+    assert out.startswith("Error: internal error") and "KeyError" in out
     bad = guard("DEV", lambda: (_ for _ in ()).throw(
         AdtError(500, "", "vo", "DEV", "thu")))
     assert bad.startswith("Error:")
@@ -206,3 +206,15 @@ def test_require_debug_blocks_when_flag_is_off():
     assert "allow_debug" in require_debug(off)
     on = System.from_dict("DEV", {"url": "https://sap:44300", "allow_debug": True})
     assert require_debug(on) is None
+
+
+def test_resolve_system_ignores_case(tmp_path):
+    from sap_mcp.tools._registry import resolve_system
+
+    path = tmp_path / "systems.json"
+    path.write_text('{"DEV": {"url": "https://sap:44300"}}', encoding="utf-8")
+    ctx = ToolContext(registry=SystemRegistry(str(path)), pool=SessionPool(),
+                      caps=Capabilities())
+    assert resolve_system(ctx, "dev").name == "DEV"
+    s = resolve_system(ctx, "dev:999:en")
+    assert (s.name, s.client, s.language) == ("DEV:999:EN", "999", "EN")

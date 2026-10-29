@@ -78,31 +78,48 @@ def test_two_reports_in_a_row_do_not_leak_the_old_block(session, debug_system):
 
 
 def test_unknown_report_is_reported_clearly(session, debug_system):
-    """Report không tồn tại phải NỔ, không được trả về rỗng như thể chạy xong.
-
-    Đo thật trên NW 758: tên hợp lệ về cú pháp nên build_target cho qua, và
-    SAP cũng ACTIVATE được class có `SUBMIT zz_khong_ton_tai_xyz AND RETURN.`
-    (chỉ cảnh báo, không phải lỗi cú pháp). Lỗi chỉ lộ ra lúc chạy: short dump
-    LOAD_PROGRAM_NOT_FOUND → classrun trả HTTP 500 → AdtError. Tức KHÔNG đi
-    qua nhánh ValueError của _must_succeed như kế hoạch đoán.
-
-    ValueError vẫn giữ trong tuple vì trên hệ khác (kiểm cú pháp chặt hơn)
-    activate có thể hỏng và _must_succeed mới là chỗ ném.
-    """
-    from sap_mcp.transport.errors import AdtError
-    with pytest.raises((AdtError, ValueError)):
-        runner.run_report(session, "ZZ_KHONG_TON_TAI_XYZ")
+    """A missing report must be an error, never an empty "finished" result.
+    The runner checks TRDIR first: SUBMIT of a missing program is an
+    uncatchable LOAD_PROGRAM_NOT_FOUND dump (HTTP 500)."""
+    r = runner.run_report(session, "ZZ_KHONG_TON_TAI_XYZ")
+    assert "does not exist" in r["error"], r["error"]
 
 
 def test_a_failed_run_does_not_poison_the_next_one(session, debug_system):
-    """Sau khi class bị nhắm vào một report hỏng, lần chạy kế tiếp phải tự
-    khỏi. Nếu không, một lỗi của agent làm hỏng luôn mọi lời gọi về sau."""
-    from sap_mcp.transport.errors import AdtError
-
-    with pytest.raises((AdtError, ValueError)):
-        runner.run_report(session, "ZZ_KHONG_TON_TAI_XYZ")
+    """After a run aimed at a broken report, the next run must work again."""
+    bad = runner.run_report(session, "ZZ_KHONG_TON_TAI_XYZ")
+    assert bad["error"]
 
     healthy = runner.run_report(session, REPORT, max_rows=2)
     assert healthy["error"] == "", healthy["error"]
     assert healthy["total"] > 0
     assert healthy["report"] == REPORT
+
+
+def test_unknown_variant_is_an_error_not_http_500(session, debug_system):
+    r = runner.run_report(session, REPORT, variant="ZZ_NO_SUCH")
+    assert "variant ZZ_NO_SUCH does not exist for report ZPG_DEMO_AI" in r["error"]
+
+
+def test_wildcard_select_option_filters_like_se38(session, debug_system):
+    """'1*' must become option CP; as EQ it matches no company code at all."""
+    r = runner.run_report(session, REPORT, parameters={"S_BUKRS": "1*"}, max_rows=500)
+    assert r["error"] == "", r["error"]
+    col = r["columns"].index("BUKRS")
+    assert r["rows"] and all(row[col].startswith("1") for row in r["rows"])
+
+
+def test_classic_write_list_is_returned_as_text(session, debug_system):
+    """A WRITE list used to dump (screen SAPMSSY0 0120 in an external session)."""
+    r = runner.run_report(session, "DEMO_LIST_FORMAT_COLOR_1", max_rows=50)
+    assert r["error"] == "", r["error"]
+    assert r["total"] == 0 and r["list_total"] > 0
+    assert any("COL_HEADING" in ln for ln in r["list"]), r["list"]
+
+
+def test_unknown_parameter_is_refused_with_the_real_names(session, debug_system):
+    """SUBMIT ignores an unknown SELNAME and runs unfiltered: plausible but
+    wrong numbers. The runner must refuse and list what the screen has."""
+    r = runner.run_report(session, REPORT, parameters={"S_KHONG": "1"},
+                          max_rows=1)
+    assert "S_KHONG" in r["error"] and "S_BUKRS(S)" in r["error"], r["error"]

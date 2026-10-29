@@ -41,6 +41,8 @@ ELEMENT = b"""<?xml version="1.0" encoding="utf-8"?>
  <abapsource:elementInfo adtcore:type="CLAS/OM" adtcore:name="GET_DATA_REF"/>
 </abapsource:elementInfo>"""
 
+VARIABLE = b"""<?xml version="1.0" encoding="utf-8"?><abapsource:elementInfo adtcore:type="PROG/PD" adtcore:name="LT_COL" xmlns:abapsource="http://www.sap.com/adt/abapsource" xmlns:adtcore="http://www.sap.com/adt/core"><abapsource:properties><abapsource:entry abapsource:key="visibility">local</abapsource:entry><abapsource:entry abapsource:key="abapType">TYPE STANDARD TABLE OF SCARR</abapsource:entry></abapsource:properties><abapsource:elementInfo adtcore:name="PRIMARY_KEY"><abapsource:properties><abapsource:entry abapsource:key="primaryKey">true</abapsource:entry><abapsource:entry abapsource:key="keyKind">1 </abapsource:entry></abapsource:properties></abapsource:elementInfo></abapsource:elementInfo>"""
+
 USAGE = b"""<?xml version="1.0" encoding="utf-8"?>
 <usageReferences:usageReferenceResult numberOfResults="2"
    resultDescription="[S4H] Where-Used List: ZCL_X (Class)"
@@ -96,7 +98,7 @@ def test_column_oriented_payload_becomes_rows():
     assert out["rows"] == [["1000", "Cong ty A"], ["2000", "Cong ty B"]]
     assert out["total"] == 83
     assert out["truncated"] is True
-    assert out["seconds"] == pytest.approx(0.205)
+    assert out["ms"] == pytest.approx(0.205)
 
 
 def test_ragged_columns_do_not_crash():
@@ -143,7 +145,7 @@ def test_table_contents_builds_the_select():
 
 
 def test_bad_table_name_is_refused():
-    with pytest.raises(ValueError, match="tên bảng"):
+    with pytest.raises(ValueError, match="invalid table name"):
         query.table_contents(session({}), "t001; drop")
 
 
@@ -189,7 +191,7 @@ def test_locate_skips_trailing_comment():
 
 
 def test_locate_reports_a_missing_symbol():
-    with pytest.raises(ValueError, match="không thấy"):
+    with pytest.raises(ValueError, match="not found"):
         navigate.locate(SOURCE, "khong_co_dau")
 
 
@@ -251,3 +253,13 @@ def test_usage_is_paired_with_the_object_that_contains_it():
                                    "CLAS", "zcl_x")
     u = out["usages"][0]
     assert u["container"] == "SLIS" and u["container_type"] == "DEVC/K"
+
+
+def test_find_definition_reports_a_variables_declared_type():
+    """Real NW 758 payload for an internal table: the type sits in
+    properties/abapType, the only child is the table key."""
+    src = "REPORT z.\nDATA lt_col TYPE STANDARD TABLE OF scarr.\n"
+    s = session({"/source/main": src.encode(), "/elementinfo": VARIABLE})
+    out = navigate.find_definition(s, "PROG", "z", symbol="lt_col")
+    assert out["abap_type"] == "TYPE STANDARD TABLE OF SCARR"
+    assert out["members"] == [{"name": "PRIMARY_KEY", "type": "table key"}]

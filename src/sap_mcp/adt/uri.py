@@ -47,27 +47,37 @@ KINDS: dict[str, ObjectKind] = {
     "FUGR": _k("FUGR", "FUGR/F", "functions/groups", source=False),
     "FUNC": _k("FUNC", "FUGR/FF", "functions/groups",
                parent="function_group", child_segment="fmodules"),
-    "DDLS": _k("DDLS", "DDLS/DF", "ddic/ddl/sources"),
-    "DDLX": _k("DDLX", "DDLX/EX", "ddic/ddlx/sources"),
+    # Measured on DEV (758): these collections answer 406 to "application/*".
+    "DDLS": _k("DDLS", "DDLS/DF", "ddic/ddl/sources",
+               content_type="application/vnd.sap.adt.ddlSource+xml"),
+    "DDLX": _k("DDLX", "DDLX/EX", "ddic/ddlx/sources",
+               content_type="application/vnd.sap.adt.ddic.ddlx.v1+xml"),
     "BDEF": _k("BDEF", "BDEF/BDO", "bo/behaviordefinitions",
                content_type="application/vnd.sap.adt.blues.v1+xml"),
-    "SRVD": _k("SRVD", "SRVD/SRV", "ddic/srvd/sources"),
+    "SRVD": _k("SRVD", "SRVD/SRV", "ddic/srvd/sources",
+               content_type="application/vnd.sap.adt.ddic.srvd.v1+xml"),
     "SRVB": _k("SRVB", "SRVB/SVB", "businessservices/bindings",
                source=False),
     "DEVC": _k("DEVC", "DEVC/K", "packages", source=False),
     # creatable=True trên TABL/DTEL/DOMA là CÓ CHỦ ĐÍCH: Task 10's crud.py
     # tạo được shell rỗng cho các type này. Cái P1 KHÔNG hỗ trợ là ghi
-    # free-form source cho DDIC (STRU/VIEW/MSAG/TRAN không tạo được ở P1).
+    # free-form source cho DDIC (VIEW/MSAG/TRAN không tạo được ở P1).
     "TABL": _k("TABL", "TABL/DT", "ddic/tables",
                content_type="application/vnd.sap.adt.tables.v2+xml"),
-    "STRU": _k("STRU", "TABL/DS", "ddic/structures", creatable=False),
-    "VIEW": _k("VIEW", "VIEW/DV", "ddic/views", creatable=False),
+    "STRU": _k("STRU", "TABL/DS", "ddic/structures",
+               content_type="application/vnd.sap.adt.structures.v2+xml"),
+    # Measured on DEV (758): ddic/views/v_t001/source/main answers 404.
+    "VIEW": _k("VIEW", "VIEW/DV", "ddic/views", source=False,
+               creatable=False),
     "MSAG": _k("MSAG", "MSAG/N", "messageclass", source=False,
                creatable=False),
-    "TRAN": _k("TRAN", "TRAN/T", "vit/wb/object_type/TRAN/object_name",
+    # Measured on DEV (758): .../object_type/TRAN/... answers 400 "No URI-Mapping".
+    "TRAN": _k("TRAN", "TRAN/T", "vit/wb/object_type/trant/object_name",
                source=False, creatable=False),
-    "DTEL": _k("DTEL", "DTEL/DE", "ddic/dataelements", source=False),
-    "DOMA": _k("DOMA", "DOMA/DD", "ddic/domains", source=False),
+    "DTEL": _k("DTEL", "DTEL/DE", "ddic/dataelements", source=False,
+               content_type="application/vnd.sap.adt.dataelements.v2+xml"),
+    "DOMA": _k("DOMA", "DOMA/DD", "ddic/domains", source=False,
+               content_type="application/vnd.sap.adt.domains.v2+xml"),
     # Source-code enhancement (hook implementation) only; BAdI
     # implementations live under .../enhoxhb/ and have no source.
     "ENHO": _k("ENHO", "ENHO/XHH", "enhancements/enhoxhh", creatable=False),
@@ -86,8 +96,8 @@ def kind(object_type: str) -> ObjectKind:
     code = ALIASES.get(code, code)
     if code not in KINDS:
         raise ValueError(
-            f"object_type {object_type!r} không hợp lệ; "
-            f"hợp lệ: {', '.join(sorted(KINDS))}")
+            f"invalid object_type {object_type!r}; "
+            f"valid values: {', '.join(sorted(KINDS))}")
     return KINDS[code]
 
 
@@ -96,16 +106,16 @@ def root_path(object_type: str, name: str, parent: str | None = None) -> str:
     k = kind(object_type)
     obj = (name or "").strip().upper()
     if not obj:
-        raise ValueError("thiếu tên object")
+        raise ValueError("object name is missing")
     if not _VALID_NAME.match(obj):
-        raise ValueError(f"tên object {name!r} không hợp lệ cho URL ADT")
+        raise ValueError(f"object name {name!r} is not valid in an ADT URL")
     if k.parent_param:
         parent_val = (parent or "").strip().upper()
         if not parent_val:
             raise ValueError(
-                f"{k.code} bắt buộc có {k.parent_param} (tên function group)")
+                f"{k.code} requires {k.parent_param} (the function group name)")
         if not _VALID_NAME.match(parent_val):
-            raise ValueError(f"tên object {parent!r} không hợp lệ cho URL ADT")
+            raise ValueError(f"object name {parent!r} is not valid in an ADT URL")
         return (f"{ADT}/{k.collection}/{parent_val}"
                 f"/{k.child_segment}/{obj}")
     return f"{ADT}/{k.collection}/{obj}"
@@ -115,7 +125,7 @@ def source_path(object_type: str, name: str, parent: str | None = None) -> str:
     """Đường dẫn source chính của object."""
     k = kind(object_type)
     if not k.source_path:
-        raise ValueError(f"{k.code} không có source đọc trực tiếp được")
+        raise ValueError(f"{k.code} has no directly readable source")
     return root_path(object_type, name, parent) + k.source_path
 
 
@@ -126,6 +136,6 @@ def class_include_path(class_name: str, include: str) -> str:
         return source_path("CLAS", class_name)
     if inc not in CLASS_INCLUDES:
         raise ValueError(
-            f"include {include!r} không hợp lệ; hợp lệ: main, "
+            f"invalid include {include!r}; valid values: main, "
             f"{', '.join(CLASS_INCLUDES)}")
     return f"{root_path('CLAS', class_name)}/includes/{inc}"

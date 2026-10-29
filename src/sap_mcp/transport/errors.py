@@ -77,7 +77,7 @@ def _salvage_text(data: bytes) -> str:
     if "<" in text and ">" in text:
         text = _SCRIPT_STYLE.sub(" ", text)   # bỏ hẳn nội dung script/style
         text = _TAGS.sub(" ", text)           # rồi mới bỏ thẻ
-    text = _SECRET.sub(r"\1: [đã ẩn]", text)
+    text = _SECRET.sub(r"\1: [redacted]", text)
     text = " ".join(text.split())
     text = text.strip()
     if len(text) > 200:
@@ -104,26 +104,63 @@ def _extract(data: bytes) -> tuple[str, str]:
     return type_id, message
 
 
+# A bare T100 key such as "I::000" carries no information for the reader.
+_MSG_KEY_ONLY = re.compile(r"[A-Z]:[\w/]*:\d{3}")
+_NO_INACTIVE = re.compile(r"(?i)^(\S+) does not have any inactive version$")
+# Client set by a per-call suffix (DEV:999) or named in SAP's own text.
+_SUFFIX_CLIENT = re.compile(r":(\d{3})(?=:|$)")
+_TEXT_CLIENT = re.compile(r"(?i)\bclient\s+(\d{3})\b")
+
+
+def _clean(message: str, action: str) -> str:
+    """Drop or translate SAP texts that mean nothing to the reader."""
+    if _MSG_KEY_ONLY.fullmatch(message):
+        return ""
+    m = _NO_INACTIVE.match(message)
+    if m:
+        if "activat" in action.lower():
+            return f"nothing to activate: {m.group(1)} has no inactive version"
+        return f"{m.group(1)} does not exist (no saved version)"
+    return message
+
+
+def _logon_client(system: str, message: str) -> str:
+    m = _SUFFIX_CLIENT.search(system) or _TEXT_CLIENT.search(message)
+    return m.group(1) if m else ""
+
+
 def describe_parts(status: int, code: str, message: str,
                    system: str, action: str) -> str:
-    at = f" trên hệ {system!r}" if system else ""
-    what = f" khi {action}" if action else ""
+    at = f" on system {system!r}" if system else ""
+    what = f" while {action}" if action else ""
+    message = _clean(message, action)
     detail = f" — SAP: {message}" if message else ""
 
+    if status == 0:
+        # No HTTP answer (timeout, VPN down) or a local check: no SAP text.
+        reason = f" — {message}" if message else ""
+        return f"Error: request failed{at}{what}{reason}"
     if code in LOCK_EXCEPTIONS:
-        return (f"Error: object đang bị khoá trong một phiên khác{at} "
-                f"(thường là đang mở trong Eclipse ADT, hoặc còn lock cũ chưa "
-                f"nhả). Đóng object đó rồi thử lại.{detail}")
+        return (f"Error: the object is locked by another session{at} "
+                f"(usually open in Eclipse ADT, or a stale lock that was not "
+                f"released). Close the object and try again.{detail}")
     if status == 401:
-        return (f"Error: xác thực thất bại (HTTP 401){at} — kiểm tra "
-                f"username/password/sap-client{what}")
+        client = _logon_client(system, message)
+        if client:
+            # SAP answers an unknown client exactly like a wrong password.
+            return (f"Error: logon to client {client} failed (HTTP 401){at}{what}"
+                    f" — client {client} probably does not exist on this system,"
+                    f" or your user has no account (or a different password)"
+                    f" in that client. Check the client number.")
+        return (f"Error: authentication failed (HTTP 401){at}{what} — check "
+                f"username, password and sap-client")
     if status == 403:
-        return f"Error: thiếu quyền (authorization, HTTP 403){at}{what}{detail}"
+        return f"Error: not authorized (HTTP 403){at}{what}{detail}"
     if status == 404:
-        return f"Error: không tìm thấy đối tượng (HTTP 404){at}{what}{detail}"
+        return f"Error: object not found (HTTP 404){at}{what}{detail}"
     if status in (409, 423):
-        return f"Error: xung đột / object bị khoá (HTTP {status}){at}{what}{detail}"
-    return f"Error: SAP trả HTTP {status}{at}{what}{detail}"
+        return f"Error: conflict or object locked (HTTP {status}){at}{what}{detail}"
+    return f"Error: SAP returned HTTP {status}{at}{what}{detail}"
 
 
 def describe(status: int, body: bytes, system: str = "",

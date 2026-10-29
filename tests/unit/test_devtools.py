@@ -161,3 +161,14 @@ def test_inactive_objects_parsed():
     objs = devtools.inactive_objects(sess(handler))
     assert objs == [{"name": "ZCL_A", "type": "CLAS/OC",
                      "uri": "/sap/bc/adt/oo/classes/ZCL_A"}]
+
+
+def test_parse_activation_reads_ddic_txt_children():
+    """DDIC activation (measured on DEV 758) has no shortText attribute."""
+    data = (b'<chkl:messages xmlns:chkl="http://www.sap.com/abapxml/checklist">'
+            b'<msg objDescr="DTEL ZX" type="E" line="1"><shortText>'
+            b'<txt>No active domain ZNONE available</txt></shortText></msg>'
+            b'<msg type="W"><shortText><txt>ignored</txt></shortText></msg>'
+            b'</chkl:messages>')
+    msgs = devtools.parse_activation(data)
+    assert [m["text"] for m in msgs] == ["No active domain ZNONE available"]

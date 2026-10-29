@@ -15,7 +15,9 @@ Payload trả về theo CỘT chứ không theo dòng: mỗi <columns> có metad
 <dataSet> chứa toàn bộ giá trị của cột đó. Phải chuyển vị mới ra bảng.
 """
 import re
+from decimal import Decimal, InvalidOperation
 
+from ..transport.errors import AdtError
 from ..transport.session import AdtSession
 from . import uri as uri_mod
 from .xmlutil import attrs, localname, parse
@@ -66,25 +68,26 @@ def wrap(sql: str) -> str:
 def parse_table(data: bytes) -> dict:
     """Đổi payload theo-cột của Data Preview thành bảng theo-dòng."""
     root = parse(data)
-    empty = {"total": 0, "columns": [], "rows": [], "sql": "", "seconds": 0.0,
-             "truncated": False}
+    empty = {"total": 0, "columns": [], "types": [], "rows": [], "sql": "",
+             "ms": 0.0, "truncated": False}
     if root is None:
         return empty
     head = {}
-    columns, values = [], []
+    columns, types, values = [], [], []
     for el in root:
         tag = localname(el.tag)
         if tag in ("totalRows", "executedQueryString", "queryExecutionTime"):
             head[tag] = (el.text or "").strip()
         elif tag == "columns":
-            name, cells = "", []
+            name, kind, cells = "", "", []
             for child in el:
                 if localname(child.tag) == "metadata":
                     a = attrs(child)
-                    name = a.get("name", "")
+                    name, kind = a.get("name", ""), a.get("type", "")
                 elif localname(child.tag) == "dataSet":
                     cells = [(c.text or "") for c in child]
             columns.append(name)
+            types.append(kind)
             values.append(cells)
     depth = max((len(c) for c in values), default=0)
     rows = [[col[i] if i < len(col) else "" for col in values]
@@ -93,12 +96,14 @@ def parse_table(data: bytes) -> dict:
         total = int(head.get("totalRows") or 0)
     except ValueError:
         total = len(rows)
+    # Milliseconds, not seconds: measured on DEV, MARD reports 107.063 while
+    # the whole HTTP round trip took 0.54 s.
     try:
-        seconds = float(head.get("queryExecutionTime") or 0)
+        ms = float(head.get("queryExecutionTime") or 0)
     except ValueError:
-        seconds = 0.0
-    return {"total": total, "columns": columns, "rows": rows,
-            "sql": head.get("executedQueryString", ""), "seconds": seconds,
+        ms = 0.0
+    return {"total": total, "columns": columns, "types": types, "rows": rows,
+            "sql": head.get("executedQueryString", ""), "ms": ms,
             "truncated": len(rows) < total}
 
 
@@ -107,16 +112,111 @@ def run_query(session: AdtSession, sql: str,
     """Chạy một câu Open SQL SELECT và trả về bảng kết quả."""
     text = (sql or "").strip()
     if not text:
-        raise ValueError("thiếu câu lệnh SQL")
+        raise ValueError("SQL statement is missing")
     if not _STARTS_OK.match(text):
         raise ValueError(
-            "chỉ chạy được SELECT (hoặc WITH). SAP từ chối mọi lệnh ghi ở "
-            f"endpoint này, không có cách nào vòng qua: {text.split()[0]!r}")
+            "only SELECT (or WITH) statements can be run. SAP rejects every "
+            f"write statement on this endpoint and there is no way around it: "
+            f"{text.split()[0]!r}")
     rows = max(1, min(int(max_rows), MAX_ROWS))
     resp = session.request("POST", FREESTYLE, params={"rowNumber": str(rows)},
                            body=wrap(text), content_type="text/plain",
-                           action="chạy truy vấn SQL")
-    return parse_table(resp.content)
+                           action="running SQL query")
+    result = parse_table(resp.content)
+    if len(result["rows"]) < rows:
+        # Fewer rows than asked for means SAP sent everything. totalRows is
+        # not a row count for aggregates (measured on 758: COUNT( * ) = 43
+        # comes back with totalRows 43), so trust it only when we hit the cap.
+        result["total"], result["truncated"] = len(result["rows"]), False
+    return result
+
+
+def _in(values) -> str:
+    return ", ".join("'" + v.replace("'", "''") + "'" for v in values)
+
+
+_FROM = re.compile(r"\b(?:FROM|JOIN)\s+([A-Z_/][A-Z0-9_/]*)", re.IGNORECASE)
+
+
+def _shift(value: str, places: int, decimals: int) -> str:
+    text = value.strip()
+    sign = "-" if text.endswith("-") else ""    # ABAP writes the sign last
+    try:
+        number = Decimal(sign + text.rstrip("-"))
+    except InvalidOperation:
+        return value
+    return f"{number.scaleb(places).quantize(Decimal(1).scaleb(-decimals)):f}"
+
+
+def display_amounts(session: AdtSession, result: dict) -> dict:
+    """Đổi cột số tiền (CURR) sang đúng số lẻ của currency, như SE16/FB03.
+
+    Data Preview trả giá trị LƯU trong DB: SAP cất mọi số tiền theo số lẻ của
+    trường DDIC (thường 2), nên currency không có 2 số lẻ bị lệch — đo trên
+    DEV: 123.000 JPY về thành 1230.00. Số lẻ thật nằm ở TCURX, cột currency
+    đi kèm nằm ở DD03L-REFFIELD.
+
+    Chỉ dành cho kết quả đưa tới agent; code nội bộ cần giá trị thô thì gọi
+    run_query trực tiếp. Tra không được thì trả nguyên kết quả: đây là phần
+    làm đẹp, không được làm hỏng câu truy vấn.
+
+    shortcut: matched by column name only, so an alias or an aggregate
+    (SUM( wsl ) AS total) is left as stored; parse the select list if
+    agents start summing amounts.
+    """
+    columns = result.get("columns") or []
+    numeric = [c for c, t in zip(columns, result.get("types") or []) if t == "P"]
+    tables = sorted({t.upper() for t in _FROM.findall(result.get("sql") or "")})
+    if not numeric or not tables or not result.get("rows"):
+        return result
+    try:
+        amounts = run_query(
+            session,
+            f"SELECT fieldname, decimals, reffield FROM dd03l "
+            f"WHERE tabname IN ( {_in(tables)} ) AND fieldname IN "
+            f"( {_in(numeric)} ) AND datatype = 'CURR' AND as4local = 'A'",
+            MAX_ROWS)["rows"]
+    except AdtError:
+        return result
+    notes, plan = [], {}
+    for field, decimals, ref in amounts:
+        if field in plan:
+            continue
+        if ref in columns:
+            plan[field] = (columns.index(field), columns.index(ref),
+                           int(decimals or 2), ref)
+        else:
+            notes.append(
+                f"Column {field} is an amount (CURR) but the SELECT lacks its "
+                f"currency column {ref or '?'}, so it shows the value as stored "
+                f"in the DB; currencies without 2 decimals (JPY, VND...) will be "
+                f"off. Add {ref} to the SELECT.")
+    keys = sorted({row[r] for _, r, _, _ in plan.values()
+                   for row in result["rows"] if row[r]})
+    if not plan or not keys:
+        result["notes"] = notes
+        return result
+    try:
+        places = {k: int(d) for k, d in run_query(
+            session, f"SELECT currkey, currdec FROM tcurx "
+                     f"WHERE currkey IN ( {_in(keys)} )", MAX_ROWS)["rows"]}
+    except AdtError:
+        result["notes"] = notes
+        return result
+    changed: dict[str, set] = {}
+    for field, (col, ref_col, ddic_dec, ref) in plan.items():
+        for row in result["rows"]:
+            dec = places.get(row[ref_col], 2)    # no TCURX row = 2 decimals
+            if dec != ddic_dec and row[col]:
+                row[col] = _shift(row[col], ddic_dec - dec, dec)
+                changed.setdefault(f"{field} (by {ref})", set()).add(
+                    f"{row[ref_col]}: {dec} decimals")
+    for what, currencies in changed.items():
+        notes.append(f"Converted amounts in column {what} to the currency's "
+                     f"actual decimals, as SE16/FB03 display them: "
+                     f"{', '.join(sorted(currencies))}.")
+    result["notes"] = notes
+    return result
 
 
 def table_contents(session: AdtSession, table: str,
@@ -125,16 +225,16 @@ def table_contents(session: AdtSession, table: str,
     """Nội dung một bảng, không cần agent tự viết SQL."""
     name = (table or "").strip().upper()
     if not _TABLE.fullmatch(name):
-        raise ValueError(f"tên bảng không hợp lệ: {table!r}")
+        raise ValueError(f"invalid table name: {table!r}")
     picked = (columns or "").strip() or "*"
     if picked != "*" and not re.fullmatch(r"[A-Za-z0-9_,~ /]+", picked):
-        raise ValueError(f"danh sách cột không hợp lệ: {columns!r}")
+        raise ValueError(f"invalid column list: {columns!r}")
     sql = f"SELECT {picked} FROM {name}"
     clause = (where or "").strip()
     if clause:
         # Dấu chấm phẩy là thứ duy nhất tách được câu; SAP chỉ cho SELECT nên
         # tệ nhất cũng chỉ là đọc, nhưng từ chối sớm vẫn rõ ràng hơn.
         if ";" in clause:
-            raise ValueError("điều kiện WHERE không được chứa dấu ';'")
+            raise ValueError("the WHERE condition must not contain ';'")
         sql += f" WHERE {clause}"
     return run_query(session, sql, max_rows)

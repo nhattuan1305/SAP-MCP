@@ -154,6 +154,20 @@ def test_filtering_happens_client_side():
     assert out["matched"] == 1 and out["scanned"] == 2
 
 
+def test_feed_gets_an_explicit_upper_time_bound():
+    """Không có `to`, SAP lấy 'now' bằng GET TIME STAMP (UTC thật) nhưng
+    SNAP_ADT lưu giờ local. Đo trên DEV (UTC+7): 28 dump trong ngày đều nằm
+    'ở tương lai' nên feed rỗng; thêm to=99991231235959 thì ra đủ 28."""
+    seen = {}
+
+    def route(request):
+        seen["params"] = dict(request.url.params)
+        return httpx.Response(200, content=FEED)
+
+    diag.list_dumps(session({"/runtime/dumps": route}))
+    assert seen["params"].get("to") == "99991231235959"
+
+
 def test_filter_by_error_and_program_and_since():
     s = session({"/runtime/dumps": FEED})
     assert len(diag.list_dumps(s, error="zerodivide")["rows"]) == 1
@@ -326,3 +340,42 @@ def test_sql_trace_state_surfaces_the_fiori_link():
 def test_sql_trace_state_survives_a_missing_directory():
     s = session({"/st05/trace/state": SQL_STATE})
     assert diag.sql_trace_state(s)["types"]["sqlOn"] is True
+
+
+@pytest.mark.parametrize("given", ["2026-10-28", "20261028", "28.10.2026", "28/10/2026"])
+def test_dates_are_read_in_every_accepted_format(given):
+    assert diag.parse_date(given) == "20261028"
+
+
+@pytest.mark.parametrize("given", ["2026-13-45", "31/02/2026", "10/28/2026", "hom qua"])
+def test_invalid_date_is_refused_not_ignored(given):
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        diag.parse_date(given, "since")
+
+
+def test_source_section_shows_lines_around_the_crash_only():
+    detail = DETAIL.replace(b"/sap/bc/adt/runtime/dump/X/termination",
+                            b"adt://S4H/sap/bc/adt/oo/classes/zcl_x/source/main#start=30")
+    src = "\n".join(f"line {n}" for n in range(1, 101)).encode()
+    s = session({"/runtime/dump/" + diag._quote_id(DUMP_ID): detail,
+                 "/zcl_x/source/main": src})
+    text = diag.get_dump(s, DUMP_ID, section="source")["text"]
+    assert "ZCL_X, crash at line 30 (lines 10-50 of 100" in text
+    assert ">>>>>| line 30" in text
+    assert "line 9\n" not in text and "line 51" not in text
+
+
+def test_source_section_without_line_uses_the_dump_extract():
+    contents = (b"|Source Code Extract   |\n------\n|Line |Code|\n"
+                b"|>>>>>|    ELSE.     |\n------\n\n|Contents of system fields|\n")
+    s = session({"/runtime/dump/" + diag._quote_id(DUMP_ID): DETAIL,
+                 "/contents": contents})
+    text = diag.get_dump(s, DUMP_ID, section="source")["text"]
+    assert ">>>>>|    ELSE." in text and "system fields" not in text
+
+
+def test_malformed_trace_request_id_is_reported_plainly():
+    s = session({"/requests/ZZZ": lambda r: httpx.Response(
+        400, content=b"<message>Data is invalid and could not be converted</message>")})
+    with pytest.raises(ValueError, match="invalid trace request id"):
+        diag.delete_trace_request(s, "ZZZ")

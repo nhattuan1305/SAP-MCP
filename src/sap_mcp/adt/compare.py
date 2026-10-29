@@ -21,5 +21,5 @@ def compare_source(session: AdtSession, left_type: str, left_name: str,
         left.splitlines(keepends=True), right.splitlines(keepends=True),
         fromfile=left_label, tofile=right_label, n=context))
     if not diff:
-        return f"Hai object giống nhau: {left_label} và {right_label}"
+        return f"The two objects are identical: {left_label} and {right_label}"
     return "".join(diff)

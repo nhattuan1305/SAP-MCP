@@ -49,7 +49,7 @@ def table_structure(session: AdtSession, table: str) -> dict:
     """Cột của một bảng/structure: khoá, kiểu, độ dài, data element, mô tả."""
     name = (table or "").strip().upper()
     if not query._TABLE.fullmatch(name):
-        raise ValueError(f"tên bảng không hợp lệ: {table!r}")
+        raise ValueError(f"invalid table name: {table!r}")
     lit = _in([name])
     fields = query.run_query(
         session,
@@ -57,9 +57,7 @@ def table_structure(session: AdtSession, table: str) -> dict:
         f"checktable, precfield FROM dd03l WHERE tabname = {lit} "
         "AND as4local = 'A' ORDER BY position", query.MAX_ROWS)["rows"]
     if not fields:
-        raise ValueError(
-            f"không thấy {name} trong DDIC (DD03L). Kiểm tra tên bằng "
-            f"SearchObject('{name}*'); nếu là database view thì cột nằm ở DD27S")
+        return _cds_structure(session, name)
     langs = _languages(session)
     head = _texts(session, "dd02t", "tabname", f"tabname = {lit}", langs)
     by_field = _texts(session, "dd03t", "fieldname", f"tabname = {lit}", langs)
@@ -81,6 +79,45 @@ def table_structure(session: AdtSession, table: str) -> dict:
         "description": head.get(name, ""),
         # Bảng theo client có trường khoá kiểu CLNT (gần như luôn là MANDT).
         "client_dependent": any(f[1] == "X" and f[2] == "CLNT" for f in fields),
+        "columns": ["FIELD", "KEY", "TYPE", "LEN", "DEC", "DATA ELEMENT",
+                    "CHECK TABLE", "DESCRIPTION"],
+        "rows": rows,
+    }
+
+
+def _cds_structure(session: AdtSession, name: str) -> dict:
+    """Elements of a CDS view/entity: DD03L has no rows for them, DD03ND does
+    (measured on 758 for I_PRODUCT and view entities)."""
+    lit = _in([name])
+    fields = query.run_query(
+        session,
+        "SELECT fieldname, keyflag, datatype, leng, decimals, rollname, "
+        f"checktable FROM dd03nd WHERE strucobjn = {lit} AND as4local = 'A' "
+        "ORDER BY position", query.MAX_ROWS)["rows"]
+    if not fields:
+        raise ValueError(
+            f"{name} not found in DDIC (DD03L) nor as a CDS entity (DD03ND). "
+            f"Check the name with SearchObject('{name}*')")
+    langs = _languages(session)
+    head = _texts(session, "ddddlsrct", "ddlname", f"ddlname = {lit}", langs)
+    elements = sorted({f[5] for f in fields if f[5]})
+    by_element = (_texts(session, "dd04t", "rollname",
+                         f"rollname IN ( {_in(elements)} )", langs)
+                  if elements else {})
+    try:
+        clidep = query.run_query(
+            session, f"SELECT clidep FROM dd02b WHERE strucobjn = {lit} "
+                     "AND as4local = 'A'", 1)["rows"]
+    except AdtError:
+        clidep = []
+    rows = [[f, "X" if key == "X" else "", dtype, leng.lstrip("0") or "0",
+             dec.lstrip("0"), element, check, by_element.get(element, "")]
+            for f, key, dtype, leng, dec, element, check in fields]
+    return {
+        "name": name,
+        "description": head.get(name, ""),
+        "client_dependent": bool(clidep and clidep[0][0] == "X"),
+        "cds": True,
         "columns": ["FIELD", "KEY", "TYPE", "LEN", "DEC", "DATA ELEMENT",
                     "CHECK TABLE", "DESCRIPTION"],
         "rows": rows,

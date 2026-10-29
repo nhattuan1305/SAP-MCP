@@ -21,7 +21,7 @@ def locate(text: str, symbol: str, occurrence: int = 1) -> tuple[int, int]:
     """
     wanted = (symbol or "").strip()
     if not wanted:
-        raise ValueError("thiếu symbol")
+        raise ValueError("symbol is missing")
     pattern = re.compile(re.escape(wanted), re.IGNORECASE)
     seen = 0
     for row, line in enumerate(text.split("\n"), 1):
@@ -34,8 +34,8 @@ def locate(text: str, symbol: str, occurrence: int = 1) -> tuple[int, int]:
             if seen >= max(1, int(occurrence)):
                 return row, m.start()
     raise ValueError(
-        f"không thấy {wanted!r} trong source"
-        + (f" (chỉ có {seen} lần xuất hiện)" if seen else ""))
+        f"{wanted!r} not found in source"
+        + (f" (only {seen} occurrence(s))" if seen else ""))
 
 
 def window(text: str, from_line: int = 0, to_line: int = 0, around: str = "",
@@ -56,17 +56,17 @@ def window(text: str, from_line: int = 0, to_line: int = 0, around: str = "",
         start = max(1, int(from_line) or 1)
         end = min(total, int(to_line) or total)
     if start > total:
-        raise ValueError(f"source chỉ có {total} dòng, không có dòng {start}")
+        raise ValueError(f"source has only {total} lines, there is no line {start}")
     if end < start:
-        raise ValueError(f"khoảng dòng rỗng: từ {start} tới {end}")
+        raise ValueError(f"empty line range: from {start} to {end}")
     if start == 1 and end == total:
         return text
     # Nói rõ đây là một đoạn. Agent đọc source rồi ghi lại là chu trình bình
     # thường của server này (GetSource → UpdateSource); ghi đè cả object bằng
     # một cửa sổ 80 dòng sẽ XOÁ phần còn lại. Cảnh báo viết dưới dạng chú
     # thích ABAP để nếu có bị dán vào đâu thì cũng không làm hỏng cú pháp.
-    head = (f"* [sap-mcp] dòng {start}–{end} / {total}. ĐÂY LÀ MỘT ĐOẠN, "
-            f"không phải cả object — đừng ghi đè object bằng nó.")
+    head = (f"* [sap-mcp] lines {start}–{end} / {total}. THIS IS AN EXCERPT, "
+            f"not the whole object. Do not overwrite the object with it.")
     return "\n".join([head] + lines[start - 1:end])
 
 
@@ -83,7 +83,7 @@ def function_group_of(session: AdtSession, function: str) -> str:
     rows = query.run_query(
         session, f"SELECT pname FROM tfdir WHERE funcname = '{fm}'", 1)["rows"]
     if not rows or not rows[0][0]:
-        raise ValueError(f"không thấy function module {function!r} trong TFDIR")
+        raise ValueError(f"function module {function!r} not found in TFDIR")
     # Main program is SAPL<group>, or /NS/SAPL<group> for namespaced groups.
     return rows[0][0].replace("SAPL", "", 1)
 
@@ -97,7 +97,7 @@ def get_source(session: AdtSession, object_type: str, name: str,
     if not parent and uri.kind(object_type).code == "FUNC":
         parent = function_group_of(session, name)
     path = _path(object_type, name, parent, include)
-    action = f"đọc {uri.kind(object_type).code} {name.upper()}"
+    action = f"reading {uri.kind(object_type).code} {name.upper()}"
     return session.get(path, accept="text/plain", action=action).text
 
 
@@ -105,35 +105,85 @@ def get_by_uri(session: AdtSession, object_uri: str) -> str:
     """Source theo ADT URI trả về từ search/list_package."""
     path = urlsplit(object_uri).path
     if not path.startswith("/sap/bc/adt/"):
-        raise AdtError(0, "", f"URI {object_uri!r} không phải ADT URI",
-                       session.system.name, "đọc theo URI")
+        raise AdtError(0, "", f"URI {object_uri!r} is not an ADT URI",
+                       session.system.name, "reading by URI")
     # Class includes (.../classes/X/includes/definitions) are already source;
     # program includes (/programs/includes/X) are not and need /source/main.
-    if "/source/" not in path and not re.search(r"/classes/[^/]+/includes/", path):
+    # A version's content uri (…/versions/<ts>/<n>/content) is source as is.
+    if ("/source/" not in path and not path.endswith("/content")
+            and not re.search(r"/classes/[^/]+/includes/", path)):
         path = path.rstrip("/") + "/source/main"
     return session.get(path, accept="text/plain",
-                       action=f"đọc {path}").text
+                       action=f"reading {path}").text
 
 
 def get_class_include(session: AdtSession, class_name: str,
                       include: str) -> str:
     return session.get(uri.class_include_path(class_name, include),
                        accept="text/plain",
-                       action=f"đọc include {include} của {class_name.upper()}").text
+                       action=f"reading include {include} of {class_name.upper()}").text
+
+
+def class_sources(session: AdtSession, class_name: str) -> dict[str, str]:
+    """{include: source} of a class: main plus every include with real code.
+
+    Missing includes (404) and ones holding only the generated `*"*` template
+    are skipped, like abapGit. Order is a safe write order (macros before
+    implementations, test classes last).
+    """
+    parts = {"main": get_source(session, "CLAS", class_name)}
+    for inc in ("definitions", "macros", "implementations", "testclasses"):
+        try:
+            text = get_class_include(session, class_name, inc)
+        except AdtError as e:
+            if e.status == 404:
+                continue
+            raise
+        if any(line.strip() and not line.startswith('*"*')
+               for line in text.splitlines()):
+            parts[inc] = text
+    return parts
 
 
 def object_package(session: AdtSession, object_type: str, name: str,
                    parent: str | None = None) -> str | None:
     """Package chứa object, đọc từ adtcore:packageRef. None nếu không lấy được."""
+    code = uri.kind(object_type).code
     try:
+        # FUNC and INCL metadata carry no packageRef (measured on DEV, 758);
+        # their package is the one of the TADIR entry that owns them.
+        if code == "FUNC":
+            return _tadir_package(session, "FUGR",
+                                  parent or function_group_of(session, name))
+        if code == "INCL":
+            group = _include_group(name)
+            return (_tadir_package(session, "PROG", name)
+                    or (group and _tadir_package(session, "FUGR", group)))
         resp = session.get(uri.root_path(object_type, name, parent))
-    except AdtError:
+    except (AdtError, ValueError):
         return None
     for el in iter_named(resp.content, "packageRef"):
         pkg = attrs(el).get("name")
         if pkg:
             return pkg
     return None
+
+
+def _tadir_package(session: AdtSession, obj: str, name: str) -> str | None:
+    value = name.strip().upper().replace("'", "''")
+    rows = query.run_query(
+        session, f"SELECT devclass FROM tadir WHERE pgmid = 'R3TR' AND "
+                 f"object = '{obj}' AND obj_name = '{value}'", 1)["rows"]
+    if not rows:
+        return None
+    return rows[0][0].strip() or None
+
+
+def _include_group(include: str) -> str | None:
+    """Function group of an include named L<group><3 chars> or /NS/L<group>..."""
+    m = re.fullmatch(r"(/[A-Z0-9_]+/)?L([A-Z0-9_]+)[A-Z0-9_$]{3}",
+                     include.strip().upper())
+    return f"{m.group(1) or ''}{m.group(2)}" if m else None
 
 
 def object_structure(session: AdtSession, class_name: str) -> list[dict]:
@@ -146,7 +196,7 @@ def object_structure(session: AdtSession, class_name: str) -> list[dict]:
     resp = session.get(path,
                        params={"version": "active",
                                "withShortDescriptions": "true"},
-                       action=f"đọc cấu trúc {class_name.upper()}")
+                       action=f"reading structure of {class_name.upper()}")
     root = parse(resp.content)
     if root is None:
         return []
@@ -171,13 +221,13 @@ def put_source(session: AdtSession, object_type: str, name: str, source: str,
         params["corrNr"] = transport
     session.put(path, body=source, content_type="text/plain; charset=utf-8",
                 params=params, stateful=True,
-                action=f"ghi {uri.kind(object_type).code} {name.upper()}")
+                action=f"writing {uri.kind(object_type).code} {name.upper()}")
 
 
 def class_info(session: AdtSession, class_name: str) -> dict:
     """Metadata một class: superclass, interface, include, method/attribute."""
     resp = session.get(uri.root_path("CLAS", class_name),
-                       action=f"đọc metadata {class_name.upper()}")
+                       action=f"reading metadata of {class_name.upper()}")
     root = resp.content
     head = {}
     for el in iter_named(root, "abapClass"):

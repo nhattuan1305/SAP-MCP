@@ -20,6 +20,7 @@ BASE = f"{uri_mod.ADT}/debugger"
 BREAKPOINTS = f"{BASE}/breakpoints"
 LISTENERS = f"{BASE}/listeners"
 STACK = f"{BASE}/stack"
+WATCHPOINTS = f"{BASE}/watchpoints"
 
 IDE_ID = "sap-mcp"
 
@@ -42,16 +43,19 @@ def terminal_id(username: str) -> str:
     return f"sapmcp-{digest[:12]}"
 
 
-def _breakpoint_element(bp: dict) -> str:
+def _breakpoint_element(bp: dict, client_id: int = 0) -> str:
     kind = (bp.get("kind") or "line").strip().lower()
+    # SAP echoes clientId on its row (measured on 758): that, not the row
+    # order, is how a returned id is matched to the breakpoint sent.
+    head = f'<breakpoint clientId="{int(client_id)}"'
     if kind == "line":
         target = (bp.get("uri") or "").strip()
         if not target:
-            raise ValueError("breakpoint kind='line' bắt buộc có 'uri'")
+            raise ValueError("breakpoint kind='line' requires 'uri'")
         line = bp.get("line")
         if line:
             target = f"{target}#start={int(line)}"
-        out = f'<breakpoint kind="line" enabled="true" adtcore:uri={quoteattr(target)}'
+        out = f'{head} kind="line" enabled="true" adtcore:uri={quoteattr(target)}'
         condition = (bp.get("condition") or "").strip()
         if condition:
             out += f' condition={quoteattr(condition)}'
@@ -59,22 +63,34 @@ def _breakpoint_element(bp: dict) -> str:
     if kind == "exception":
         cls = (bp.get("exception") or "").strip()
         if not cls:
-            raise ValueError("breakpoint kind='exception' bắt buộc có 'exception'")
-        return (f'<breakpoint kind="exception" enabled="true" '
+            raise ValueError("breakpoint kind='exception' requires 'exception'")
+        return (f'{head} kind="exception" enabled="true" '
                 f'exceptionClass={quoteattr(cls.upper())}/>')
     if kind == "statement":
         stmt = (bp.get("statement") or "").strip()
         if not stmt:
-            raise ValueError("breakpoint kind='statement' bắt buộc có 'statement'")
-        return (f'<breakpoint kind="statement" enabled="true" '
+            raise ValueError("breakpoint kind='statement' requires 'statement'")
+        return (f'{head} kind="statement" enabled="true" '
                 f'statement={quoteattr(stmt.upper())}/>')
-    raise ValueError(f"kind không hỗ trợ: {kind!r} (dùng line/exception/statement)")
+    if kind == "message":
+        msg_id = (bp.get("msg_id") or "").strip().upper()
+        msg_ty = (bp.get("msg_type") or "").strip().upper()
+        if not msg_id or not msg_ty:
+            raise ValueError("breakpoint kind='message' requires msg_id "
+                             "and msg_type (E/W/I/S/A/X)")
+        return (f'{head} kind="message" enabled="true" '
+                f'msgId={quoteattr(msg_id)} '
+                f'msgNo={quoteattr((bp.get("msg_no") or "").strip())} '
+                f'msgTy={quoteattr(msg_ty)}/>')
+    raise ValueError(f"unsupported kind: {kind!r} "
+                     f"(use line/statement/exception/message)")
 
 
 def build_breakpoints_body(breakpoints: list[dict], user: str,
                            terminal: str, ide: str = IDE_ID) -> str:
-    """Payload POST /debugger/breakpoints."""
-    inner = "".join(_breakpoint_element(bp) for bp in breakpoints)
+    """Payload POST /debugger/breakpoints. clientId = vị trí trong danh sách."""
+    inner = "".join(_breakpoint_element(bp, i)
+                    for i, bp in enumerate(breakpoints))
     return ('<?xml version="1.0" encoding="UTF-8"?>'
             '<dbg:breakpoints xmlns:dbg="http://www.sap.com/adt/debugger" '
             'xmlns:adtcore="http://www.sap.com/adt/core" '
@@ -96,6 +112,7 @@ def parse_breakpoints(data: bytes) -> list[dict]:
         a = attrs(el)
         out.append({"id": a.get("id", ""), "uri": a.get("uri", ""),
                     "kind": a.get("kind", ""),
+                    "client": a.get("clientId", ""),
                     "error": a.get("errorMessage", "")})
     return out
 
@@ -107,16 +124,16 @@ def set_breakpoints(session: AdtSession, breakpoints: list[dict]) -> list[dict]:
     Đây là ngoại lệ của mô hình lỗi trong dự án, nên phải đọc body.
     """
     if not breakpoints:
-        raise ValueError("cần ít nhất một breakpoint")
+        raise ValueError("at least one breakpoint is required")
     user = session.system.username.upper()
     body = build_breakpoints_body(breakpoints, user, terminal_id(user))
     resp = session.post(BREAKPOINTS, body=body, content_type="application/xml",
-                        action="đặt breakpoint")
+                        action="setting breakpoint")
     rows = parse_breakpoints(resp.content)
     failed = [r["error"] for r in rows if r["error"]]
     if failed:
         raise AdtError(resp.status_code, "", "; ".join(failed),
-                       session.system.name, "đặt breakpoint")
+                       session.system.name, "setting breakpoint")
     return rows
 
 
@@ -124,10 +141,10 @@ def delete_breakpoint(session: AdtSession, breakpoint_id: str) -> None:
     """Xoá một breakpoint theo id do set_breakpoints trả về."""
     ident = (breakpoint_id or "").strip()
     if not ident:
-        raise ValueError("thiếu id breakpoint")
+        raise ValueError("breakpoint id is missing")
     path = f"{BREAKPOINTS}/{urllib.parse.quote(ident, safe='')}"
     session.request("DELETE", path, params=_identity(session),
-                    action=f"xoá breakpoint {ident[:40]}")
+                    action=f"deleting breakpoint {ident[:40]}")
 
 _START = re.compile(r"#start=(\d+)")
 
@@ -178,7 +195,7 @@ def listen(session: AdtSession, seconds: int = 30) -> dict | None:
                                 "terminalId": terminal_id(user),
                                 "ideId": IDE_ID, "requestUser": user,
                                 "timeout": str(seconds)},
-                        action="chờ debuggee", timeout=seconds + 30)
+                        action="waiting for debuggee", timeout=seconds + 30)
     return parse_debuggee(resp.content)
 
 
@@ -186,7 +203,7 @@ def attach(session: AdtSession, debuggee_id: str) -> None:
     """Gắn vào một debuggee đã bị bắt. Sau đây mọi lời gọi phải cùng session."""
     ident = (debuggee_id or "").strip()
     if not ident:
-        raise ValueError("thiếu debuggee_id")
+        raise ValueError("debuggee_id is missing")
     session.post(BASE, stateful=True,
                  params={"method": "attach", "debuggeeId": ident,
                          "dynproDebugging": "true", "debuggingMode": "user",
@@ -199,7 +216,7 @@ def get_stack(session: AdtSession) -> list[dict]:
     resp = session.get(STACK, stateful=True,
                        params={"method": "getStack", "emode": "_",
                                "semanticURIs": "true"},
-                       action="đọc call stack")
+                       action="reading call stack")
     root = parse(resp.content)
     if root is None:
         return []
@@ -233,7 +250,7 @@ def get_variables(session: AdtSession, names: list[str]) -> list[dict]:
     """
     wanted = [n.strip() for n in (names or []) if n and n.strip()]
     if not wanted:
-        raise ValueError("cần ít nhất một tên biến, ví dụ ['LV_TOTAL']")
+        raise ValueError("at least one variable name is required, e.g. ['LV_TOTAL']")
     inner = "".join(f"<STPDA_ADT_VARIABLE><ID>{quoteattr(n)[1:-1]}</ID>"
                     f"</STPDA_ADT_VARIABLE>" for n in wanted)
     body = ('<?xml version="1.0" encoding="UTF-8"?>'
@@ -241,7 +258,7 @@ def get_variables(session: AdtSession, names: list[str]) -> list[dict]:
             f'<asx:values><DATA>{inner}</DATA></asx:values></asx:abap>')
     resp = session.post(BASE, stateful=True, params={"method": "getVariables"},
                         body=body, content_type=VARIABLES_CT,
-                        accept=VARIABLES_CT, action="đọc biến")
+                        accept=VARIABLES_CT, action="reading variables")
     root = parse(resp.content)
     if root is None:
         return []
@@ -265,14 +282,62 @@ def step(session: AdtSession, step_type: str, target_uri: str = "") -> None:
     """Bước một lần trong phiên debug."""
     kind = (step_type or "").strip()
     if kind not in STEP_TYPES:
-        raise ValueError(f"step_type không hợp lệ: {kind!r} "
-                         f"(hợp lệ: {', '.join(STEP_TYPES)})")
+        raise ValueError(f"invalid step_type: {kind!r} "
+                         f"(valid: {', '.join(STEP_TYPES)})")
     params = {"method": kind}
     if kind in ("stepRunToLine", "stepJumpToLine"):
         if not (target_uri or "").strip():
-            raise ValueError(f"{kind} bắt buộc có uri đích")
+            raise ValueError(f"{kind} requires a target uri")
         params["uri"] = target_uri.strip()
     session.post(BASE, stateful=True, params=params, action=f"debug {kind}")
+
+
+def set_variable(session: AdtSession, name: str, value: str) -> str:
+    """Đổi giá trị một biến tại điểm đang dừng; trả giá trị SAP nhận.
+
+    Đo trên NW 758: POST ?method=setVariableValue, giá trị nằm trong body
+    dạng text. Chương trình chạy tiếp với giá trị mới (12 → 99 hiện ra ở
+    output cuối cùng).
+    """
+    var = (name or "").strip().upper()
+    if not var:
+        raise ValueError("variable name is missing")
+    resp = session.post(BASE, stateful=True,
+                        params={"method": "setVariableValue",
+                                "variableName": var},
+                        body=str(value), content_type="text/plain",
+                        action=f"changing value of {var}")
+    return (resp.text or "").strip()
+
+
+def parse_watchpoints(data: bytes) -> list[dict]:
+    out = []
+    for el in iter_named(data, "watchpoint"):
+        a = attrs(el)
+        f = {localname(c.tag): (c.text or "").strip() for c in el}
+        out.append({"id": a.get("id", ""), "variable": a.get("variableName", ""),
+                    "procedure": a.get("procedure", ""),
+                    "condition": f.get("condition", ""),
+                    "old": f.get("oldValue", ""), "current": f.get("currentValue", "")})
+    return out
+
+
+def set_watchpoint(session: AdtSession, variable: str,
+                   condition: str = "") -> list[dict]:
+    """Dừng khi biến đổi giá trị (và condition đúng); sống theo phiên debug.
+
+    Đặt sau khi đã attach, rồi stepContinue. Trả toàn bộ watchpoint đang có.
+    """
+    var = (variable or "").strip().upper()
+    if not var:
+        raise ValueError("variable name is missing, e.g. 'LV_TOTAL'")
+    session.post(WATCHPOINTS, stateful=True, accept="*/*",
+                 params={"variableName": var,
+                         "condition": (condition or "").strip()},
+                 action=f"setting watchpoint on {var}")
+    resp = session.get(WATCHPOINTS, stateful=True, accept="*/*",
+                       action="reading watchpoints")
+    return parse_watchpoints(resp.content)
 
 
 def is_attached(session: AdtSession) -> bool:
@@ -283,7 +348,7 @@ def is_attached(session: AdtSession) -> bool:
     """
     resp = session.get(STACK, stateful=True,
                        params={"method": "getStack", "emode": "_"},
-                       action="kiểm tra phiên debug", check=False)
+                       action="checking debug session", check=False)
     return resp.status_code == 200
 
 
@@ -308,7 +373,7 @@ def release(session: AdtSession) -> bool:
     try:
         # stateful=False chính là hành động giết phiên, không phải chi tiết
         # phụ. Endpoint nào cũng được; discovery là cái rẻ nhất.
-        session.get(DISCOVERY, stateful=False, action="kết thúc phiên debug",
+        session.get(DISCOVERY, stateful=False, action="ending debug session",
                     check=False)
         return True
     except Exception:  # noqa: BLE001

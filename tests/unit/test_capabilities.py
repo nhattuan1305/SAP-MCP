@@ -1,4 +1,5 @@
 # tests/unit/test_capabilities.py
+import pytest
 import httpx
 
 from sap_mcp.config.capabilities import Capabilities, parse_discovery
@@ -58,7 +59,7 @@ def test_require_explains_missing_feature():
 
 def test_unknown_feature_name_is_a_programming_error():
     msg = Capabilities().require(make_session(), "khong-co-that")
-    assert "không rõ feature" in msg
+    assert "unknown feature" in msg
 
 
 def test_discovery_is_fetched_once_and_cached():
@@ -161,3 +162,11 @@ def test_repeated_failures_keep_retrying():
     assert caps.has(session, "cts") is False
     assert caps.has(session, "cts") is False
     assert len(calls) == 3
+
+
+def test_failed_logon_is_raised_not_reported_as_missing_feature():
+    from sap_mcp.transport.errors import AdtError
+    caps = Capabilities()
+    with pytest.raises(AdtError) as e:
+        caps.require(make_session(payload=b"", status=401), "cts")
+    assert e.value.status == 401

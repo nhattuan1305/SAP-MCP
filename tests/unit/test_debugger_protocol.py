@@ -101,7 +101,7 @@ def test_set_breakpoints_returns_ids():
         [{"kind": "line", "uri": "/sap/bc/adt/oo/classes/zcl_a/source/main", "line": 13}])
     assert out == [{"id": "KIND=0.LINE_NR=7",
                     "uri": "/sap/bc/adt/oo/classes/zcl_a/source/main#start=13",
-                    "kind": "line", "error": ""}]
+                    "kind": "line", "client": "", "error": ""}]
 
 
 def test_set_breakpoints_surfaces_error_hidden_in_a_200():

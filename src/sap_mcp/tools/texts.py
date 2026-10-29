@@ -1,0 +1,53 @@
+from ..adt import msgclass, textelements
+from ._registry import ToolContext, call
+
+
+def register(mcp, ctx: ToolContext, tool) -> None:
+    @tool("WriteTextElements")
+    def write_text_elements(system: str, name: str,
+                            selections: dict[str, str] | None = None,
+                            symbols: dict[str, str] | None = None,
+                            object_type: str = "PROG",
+                            transport: str | None = None) -> str:
+        """Read or set selection texts and text symbols (SE38 > Goto > Text elements).
+
+        Without selections and symbols: returns the current texts, read-only.
+        With them: only the given keys change, all others stay as they are;
+        then the text elements are activated and the new state is returned.
+        Texts are written in the logon language of `system`.
+
+        selections: parameter/select-option name -> text (max 30 chars), e.g.
+          {"S_WERKS": "Plant", "S_MATNR": "Material"}. Only names that exist
+          on the selection screen are accepted. "" clears the text.
+        symbols: 3-character key -> text, e.g. {"001": "No stock found"} for
+          TEXT-001. New keys are added.
+        object_type: PROG, CLAS (symbols only) or FUGR.
+        transport is required when the object is not in a local ($TMP) package.
+        """
+        if not selections and not symbols:
+            return call(ctx, system, lambda s: textelements.show(
+                s, object_type, name))
+        return call(ctx, system, lambda s: textelements.write(
+            s, object_type, name, selections, symbols, transport))
+
+    @tool("WriteMessageClass")
+    def write_message_class(system: str, name: str,
+                            messages: dict[str, str] | None = None,
+                            description: str = "",
+                            package: str | None = None,
+                            transport: str | None = None) -> str:
+        """Read a message class (SE91), or add and update its messages.
+
+        Without messages: returns the class and its messages, read-only.
+        With messages: existing numbers are updated, new ones are added, none
+        are deleted. If the class does not exist it is created first; package
+        is then required, and description defaults to the class name.
+
+        messages: 3-digit number -> text (max 73 chars), placeholders & or
+          &1..&4, e.g. {"001": "No stock found", "002": "Plant &1 not allowed"}.
+        transport is required when the package is not local ($TMP).
+        """
+        if not messages:
+            return call(ctx, system, lambda s: msgclass.show(s, name))
+        return call(ctx, system, lambda s: msgclass.write(
+            s, name, messages, description, package, transport))
