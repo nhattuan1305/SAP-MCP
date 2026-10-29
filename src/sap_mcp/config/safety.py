@@ -1,0 +1,112 @@
+"""Cổng an toàn: mọi thao tác ghi phải đi qua check_write().
+
+Kiểm tra namespace ở đây chỉ dựa trên CÚ PHÁP tên object cộng với một danh
+sách đen các tiền tố mà SAP giữ riêng đã biết — nó không thể xác thực quyền
+sở hữu thật sự của một namespace /XXX/ bất kỳ chỉ từ chuỗi ký tự. Namespace
+không khớp danh sách đen thì được coi là do khách hàng đăng ký.
+"""
+import fnmatch
+import re
+
+from .registry import System
+
+# Namespace do SAP đăng ký giữ riêng theo quy ước phổ biến nhất: bắt đầu bằng
+# /SAP.../ hoặc bằng một chữ số (/0.../, /1.../). Đây KHÔNG phải danh sách đầy
+# đủ mọi namespace SAP đã đăng ký (ví dụ /ORACLE/ không khớp quy ước này — xem
+# _SAP_NAMESPACE_EXTRA).
+_SAP_NAMESPACE = re.compile(r"^/(?:SAP[A-Z0-9_]*|[01][A-Z0-9_]*)/", re.IGNORECASE)
+
+# Một số namespace SAP giữ riêng cho bên thứ ba (DB vendor, add-on...) không
+# theo quy ước /SAP.../ hay /[01].../ ở trên (ví dụ /ORACLE/ dùng cho DBA
+# Cockpit Oracle). Bổ sung tại đây khi phát hiện namespace giữ riêng khác mà
+# _SAP_NAMESPACE không bắt được.
+_SAP_NAMESPACE_EXTRA = {"ORACLE"}
+
+# Z*, Y*, $* (local) hoặc namespace khách hàng /XXX/… — đây cũng chỉ là kiểm
+# tra cú pháp; mọi /XXX/ không nằm trong danh sách đen ở trên được coi là
+# namespace khách hàng, kể cả khi thực tế nó có thể do SAP giữ riêng.
+_CUSTOM_NS = re.compile(r"^(?:[ZY]|\$|/[A-Z0-9_]{1,8}/)", re.IGNORECASE)
+
+# Tên object ABAP hợp lệ: tiền tố namespace /XXX/ tùy chọn, theo sau là tối đa
+# 40 ký tự chữ/số/underscore/$ (object local như $TMP dùng dấu $). Khớp toàn
+# bộ chuỗi — không chỉ tiền tố — để chặn khoảng trắng, xuống dòng, dấu gạch
+# ngang... lọt qua rồi bị đưa thẳng vào URL ADT.
+_VALID_NAME = re.compile(r"^(?:/[A-Z0-9_]{1,8}/)?[A-Z0-9_$]{1,40}$", re.IGNORECASE)
+
+DEFAULT_WRITE_PACKAGES = ["Z*", "Y*", "$TMP"]
+
+
+def is_local_package(package: str) -> bool:
+    """Package local ($TMP, $FOO) — không gắn transport request."""
+    return package.strip().startswith("$")
+
+
+def write_disabled_message(system: System) -> str:
+    """Câu từ chối duy nhất khi hệ tắt ghi — dùng chung để hai nơi không lệch nhau."""
+    return (f"Error: hệ {system.name!r} đang tắt ghi "
+            f"(đặt allow_write=true trong systems.json)")
+
+
+def debug_disabled_message(system: System) -> str:
+    """Câu từ chối duy nhất khi hệ tắt debugger."""
+    return (f"Error: hệ {system.name!r} đang tắt debugger "
+            f"(đặt allow_debug=true trong systems.json). Nhóm D thực thi được "
+            f"ABAP tuỳ ý nên mặc định tắt.")
+
+
+def _is_sap_reserved_namespace(name: str) -> bool:
+    """True nếu tên nằm trong namespace mà SAP giữ riêng (theo quy ước hoặc
+    theo danh sách bổ sung _SAP_NAMESPACE_EXTRA)."""
+    if _SAP_NAMESPACE.match(name):
+        return True
+    m = re.match(r"^/([A-Z0-9_]{1,8})/", name, re.IGNORECASE)
+    return bool(m) and m.group(1).upper() in _SAP_NAMESPACE_EXTRA
+
+
+def check_write(system: System, package: str, object_name: str,
+                transport: str | None = None,
+                enforce_transport: bool = True) -> str | None:
+    """Trả câu lỗi đầu tiên vi phạm, hoặc None nếu được phép ghi.
+
+    enforce_transport=True (mặc định) fail-safe: quên truyền cờ này không
+    được phép âm thầm tắt kiểm tra transport. Chỉ đặt enforce_transport=False
+    khi transport được truyền thẳng xuống ADT và ADT tự chịu trách nhiệm gắn
+    nó vào request (ví dụ create_object).
+    """
+    if not system.allow_write:
+        return write_disabled_message(system)
+
+    name = (object_name or "").strip()
+    if not name:
+        return "Error: thiếu tên object"
+    if _is_sap_reserved_namespace(name):
+        return (f"Error: {name!r} nằm trong namespace SAP giữ riêng — "
+                f"server này không bao giờ sửa object của SAP")
+    if not _CUSTOM_NS.match(name):
+        return (f"Error: {name!r} nằm trong namespace SAP chuẩn — "
+                f"server này không bao giờ sửa object SAP standard")
+    if not _VALID_NAME.match(name):
+        return f"Error: {name!r} không phải tên object ABAP hợp lệ"
+
+    pkg = (package or "").strip().upper()
+    if not pkg:
+        return "Error: không xác định được package đích"
+    patterns = system.write_packages or DEFAULT_WRITE_PACKAGES
+    # patterns là các glob fnmatch, không phải tiền tố: ["Z"] chỉ khớp đúng
+    # tên "Z", hầu như luôn phải viết ["Z*"] để khớp mọi package bắt đầu bằng Z.
+    if not any(fnmatch.fnmatch(pkg, p.upper()) for p in patterns):
+        return f"Error: package {pkg!r} không nằm trong write_packages {patterns}"
+
+    if system.write_objects is not None:
+        upper = name.upper()
+        if not any(fnmatch.fnmatch(upper, p.upper())
+                   for p in system.write_objects):
+            return (f"Error: object {name!r} không nằm trong write_objects "
+                    f"{system.write_objects}")
+
+    if (enforce_transport and system.require_transport
+            and not is_local_package(pkg) and not (transport or "").strip()):
+        return (f"Error: package {pkg} là transportable — bắt buộc truyền tham số "
+                f"transport (dùng list_transports hoặc create_transport để lấy số TR)")
+
+    return None

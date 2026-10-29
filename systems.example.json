@@ -1,0 +1,17 @@
+{
+  "DEV": {
+    "url": "https://sapdev.corp:44300",
+    "client": "100",
+    "language": "EN",
+    "username": "DEVUSER",
+    "password": "doi-mat-khau-nay",
+    "verify_ssl": false,
+    "timeout": 30,
+    "allow_write": true,
+    "write_packages": ["Z*", "$TMP"],
+    "require_transport": true,
+    "allow_debug": false,
+    "debug_timeout": 1800,
+    "debug_listen_seconds": 300
+  }
+}

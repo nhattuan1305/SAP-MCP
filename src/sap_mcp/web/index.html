@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>SAP-MCP — quản trị hệ thống</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
+    table { border-collapse: collapse; width: 100%; margin-bottom: 1.5rem; }
+    th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; }
+    th { background: #f2f2f2; }
+    form { display: grid; grid-template-columns: repeat(2, 1fr); gap: .6rem; }
+    form label { display: flex; flex-direction: column; font-size: .85rem; }
+    button { padding: .4rem .8rem; cursor: pointer; }
+    #result { white-space: pre-wrap; background: #f7f7f7; padding: .8rem;
+              border-left: 3px solid #888; min-height: 1.5rem; }
+    .danger { color: #a00; }
+  </style>
+</head>
+<body>
+  <h1>SAP-MCP</h1>
+  <p>MCP endpoint: <code>/mcp</code></p>
+
+  <h2>Hệ thống đã cấu hình</h2>
+  <table id="systems">
+    <thead><tr>
+      <th>Tên</th><th>URL</th><th>Client</th><th>User</th>
+      <th>Ghi</th><th>Hành động</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <h2>Thêm / sửa hệ</h2>
+  <form id="form">
+    <label>Tên<input name="name" required></label>
+    <label>URL<input name="url" placeholder="https://sap:44300" required></label>
+    <label>Client<input name="client" value="100"></label>
+    <label>Ngôn ngữ<input name="language" value="EN"></label>
+    <label>Username<input name="username"></label>
+    <label>Password (để trống = giữ nguyên)<input name="password" type="password"></label>
+    <label>write_packages (cách nhau dấu phẩy)<input name="write_packages" placeholder="Z*,$TMP"></label>
+    <label>Kiểm tra TLS
+      <select name="verify_ssl"><option value="true">Có</option>
+      <option value="false">Không (cert tự ký)</option></select></label>
+    <label>Cho phép ghi
+      <select name="allow_write"><option value="false">Không</option>
+      <option value="true">Có</option></select></label>
+    <label>Bắt buộc transport
+      <select name="require_transport"><option value="true">Có</option>
+      <option value="false">Không</option></select></label>
+    <label>Cho phép debug (chạy ABAP, đọc biến)
+      <select name="allow_debug"><option value="false">Không</option>
+      <option value="true">Có</option></select></label>
+    <label>timeout — trần HTTP thường (giây)<input name="timeout" value="30"></label>
+    <label>debug_timeout — được dừng ở breakpoint bao lâu (giây)
+      <input name="debug_timeout" value="1800"></label>
+    <label>debug_listen_seconds — DebuggerListen chờ mặc định (giây)
+      <input name="debug_listen_seconds" value="300"></label>
+    <button type="submit">Lưu</button>
+  </form>
+
+  <h2>Kết quả</h2>
+  <div id="result"></div>
+
+<script>
+// Giá trị hệ thống là dữ liệu do admin nhập (tên, URL, ...) — không bao giờ
+// được chèn thẳng vào HTML mà không escape, kẻo vỡ trang hoặc chèn markup lạ.
+const $ = (sel) => document.querySelector(sel);
+const say = (text) => { $("#result").textContent = text; };
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => (
+  { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+let SYSTEMS = [];
+
+async function load() {
+  const { systems } = await (await fetch("/api/systems")).json();
+  SYSTEMS = systems;
+  const rows = systems.map((s) => `
+    <tr>
+      <td>${esc(s.name)}</td><td>${esc(s.url)}</td><td>${esc(s.client)}</td>
+      <td>${esc(s.username)}</td>
+      <td>${s.allow_write ? "bật" : "tắt"}</td>
+      <td>
+        <button class="act-test" data-name="${esc(s.name)}">Test</button>
+        <button class="act-del danger" data-name="${esc(s.name)}">Xoá</button>
+        <button class="act-edit" data-name="${esc(s.name)}">Sửa</button>
+      </td>
+    </tr>`).join("");
+  $("#systems tbody").innerHTML = rows || `<tr><td colspan="6">chưa có hệ nào</td></tr>`;
+}
+
+$("#systems tbody").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-name]");
+  if (!button) return;
+  const name = button.dataset.name;
+  if (button.classList.contains("act-test")) return test(name);
+  if (button.classList.contains("act-del")) return remove(name);
+  if (button.classList.contains("act-edit")) {
+    const found = SYSTEMS.find((s) => s.name === name);
+    if (found) fill(found);
+  }
+});
+
+function fill(s) {
+  for (const [key, value] of Object.entries(s)) {
+    const field = $(`#form [name="${key}"]`);
+    if (!field) continue;
+    field.value = Array.isArray(value) ? value.join(",") : String(value ?? "");
+  }
+  say(`Đang sửa hệ ${s.name}. Để trống password nếu không đổi.`);
+}
+
+async function test(name) {
+  say(`Đang kiểm tra ${name}…`);
+  const body = await (await fetch(`/api/systems/${name}/test`,
+                                  { method: "POST" })).json();
+  say(body.result || body.error);
+}
+
+async function remove(name) {
+  if (!confirm(`Xoá hệ ${name}?`)) return;
+  await fetch(`/api/systems/${name}`, { method: "DELETE" });
+  say(`Đã xoá ${name}.`);
+  load();
+}
+
+$("#form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(event.target));
+  for (const key of ["verify_ssl", "allow_write", "require_transport",
+                     "allow_debug"]) {
+    data[key] = data[key] === "true";
+  }
+  data.write_packages = data.write_packages
+    ? data.write_packages.split(",").map((x) => x.trim()).filter(Boolean)
+    : null;
+  const body = await (await fetch("/api/systems", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  })).json();
+  say(body.ok ? `Đã lưu ${data.name}.` : `Lỗi: ${body.error}`);
+  load();
+});
+
+load();
+</script>
+</body>
+</html>
