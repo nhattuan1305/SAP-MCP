@@ -69,9 +69,19 @@ def main() -> None:
         registry, pool,
         mode=os.environ.get("SAP_MCP_MODE"),
         disabled=os.environ.get("SAP_MCP_DISABLED_GROUPS"))
+    log = logging.getLogger("sap_mcp")
+    if os.environ.get("SAP_MCP_TRANSPORT", "http") == "stdio":
+        # The MCP client starts this process itself; no port, no web admin.
+        # Logs go to stderr, stdout carries the protocol.
+        log.info("SAP-MCP on stdio, systems.json: %s", systems_path)
+        try:
+            mcp.run("stdio")
+        finally:
+            shutdown(mcp, pool)
+        return
+
     host = os.environ.get("SAP_MCP_HOST", "127.0.0.1")
     token = os.environ.get("SAP_MCP_TOKEN", "")
-    log = logging.getLogger("sap_mcp")
     if host not in LOOPBACK and not token:
         # Without a token anyone on the LAN acts as the SAP user in systems.json.
         log.error("SAP_MCP_HOST=%s needs SAP_MCP_TOKEN set", host)
@@ -93,12 +103,16 @@ def main() -> None:
         # Ctrl+C is the normal way to stop; a traceback here looks like a crash.
         log.info("Stopped (Ctrl+C).")
     finally:
-        # Thả debuggee TRƯỚC khi đóng session: một debuggee bị bỏ treo sẽ giữ
-        # một work process của SAP cho tới khi hết hạn.
-        manager = getattr(mcp, "debug_manager", None)
-        if manager is not None:
-            manager.close_all()
-        pool.close_all()
+        shutdown(mcp, pool)
+
+
+def shutdown(mcp, pool) -> None:
+    # Thả debuggee TRƯỚC khi đóng session: một debuggee bị bỏ treo sẽ giữ
+    # một work process của SAP cho tới khi hết hạn.
+    manager = getattr(mcp, "debug_manager", None)
+    if manager is not None:
+        manager.close_all()
+    pool.close_all()
 
 
 if __name__ == "__main__":

@@ -52,6 +52,32 @@ gộp phần `mcpServers` vào cấu hình của client:
 Server phải chạy trước khi client kết nối. Đây là transport `streamable-http`,
 client không tự khởi động server như kiểu `stdio`.
 
+### Không cần bật server: chế độ stdio
+
+Client tự bật server khi mở session và tắt khi đóng. Cần cài package một lần
+(`python -m pip install -e .`) để `python -m sap_mcp` chạy được từ thư mục bất
+kỳ. `systems.json` vẫn lấy trong thư mục repo này.
+
+```json
+{
+  "mcpServers": {
+    "sap-gui": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["-m", "sap_mcp"],
+      "env": { "SAP_MCP_TRANSPORT": "stdio", "PYTHONUTF8": "1" }
+    }
+  }
+}
+```
+
+Khác với chế độ HTTP:
+
+- Không có web admin. Sửa `systems.json` bằng tay, hoặc bật `run.bat` lúc cần.
+- Mỗi cửa sổ client chạy một server riêng, đăng nhập SAP riêng, debug session
+  riêng.
+- Sửa code trong `src/` thì mở lại session của client để nạp code mới.
+
 ## Skill: mỗi tool một skill
 
 [.claude/skills/](.claude/skills/) có một Agent Skill cho mỗi MCP tool
