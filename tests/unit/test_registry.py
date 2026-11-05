@@ -160,3 +160,35 @@ def test_allow_debug_round_trips():
 def test_allow_debug_omitted_when_default():
     s = System.from_dict("DEV", {"url": "https://sap:44300"})
     assert "allow_debug" not in s.to_dict()
+
+
+def _write(path, data):
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_picks_up_systems_another_process_added(tmp_path):
+    p = tmp_path / "systems.json"
+    reg = SystemRegistry(str(p))          # file does not exist yet
+    assert reg.list() == []
+    _write(p, {"DEV": {"url": "https://sap:44300"}})
+    assert [s.name for s in reg.list()] == ["DEV"]
+    _write(p, {"DEV": {"url": "https://sap:44300", "client": "200"}})
+    assert reg.get("DEV").client == "200"
+
+
+def test_broken_hand_edit_keeps_last_good_systems(tmp_path):
+    p = tmp_path / "systems.json"
+    _write(p, {"DEV": {"url": "u"}})
+    reg = SystemRegistry(str(p))
+    p.write_text("{ not json", encoding="utf-8")
+    assert [s.name for s in reg.list()] == ["DEV"]
+    _write(p, {"QAS": {"url": "q"}})      # fixed again: reload
+    assert [s.name for s in reg.list()] == ["QAS"]
+
+
+def test_upsert_keeps_systems_added_by_another_process(tmp_path):
+    p = tmp_path / "systems.json"
+    reg = SystemRegistry(str(p))
+    _write(p, {"DEV": {"url": "u"}})
+    reg.upsert(System.from_dict("QAS", {"url": "q"}))
+    assert set(json.loads(p.read_text(encoding="utf-8"))) == {"DEV", "QAS"}

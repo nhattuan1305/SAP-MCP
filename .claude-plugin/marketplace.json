@@ -1,0 +1,11 @@
+{
+  "name": "sap-mcp",
+  "owner": { "name": "nhatpd" },
+  "plugins": [
+    {
+      "name": "sap-mcp",
+      "source": "./",
+      "description": "MCP server for SAP on-premise via ADT, with one skill per tool."
+    }
+  ]
+}

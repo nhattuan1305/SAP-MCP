@@ -7,3 +7,6 @@ venv/
 
 # chứa mật khẩu hệ SAP — không bao giờ commit
 systems.json
+
+# MCP config cua tung nguoi (chep tu mcp.example.json); plugin se nap no neu nam trong git
+.mcp.json

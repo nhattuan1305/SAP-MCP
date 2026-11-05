@@ -4,7 +4,114 @@ MCP server cho **SAP on-premise** qua ADT: đọc, tìm, ghi, kích hoạt ABAP,
 vấn dữ liệu, debug, đọc dump và trace. Một tiến trình phục vụ cả MCP endpoint
 (`/mcp`) lẫn web admin (`/`) để cấu hình nhiều hệ SAP.
 
-## Cài đặt
+## Cài nhanh: plugin Claude Code
+
+Cách này cho người chỉ cần dùng, không sửa code, không cần clone repo. Plugin
+mang theo code, tự bật MCP server (stdio) và thêm toàn bộ skill `sap-mcp-*`.
+Không cần cài gì trước. Các bước dưới đây gõ trong Claude Code.
+
+**1. Thêm marketplace**
+
+```text
+/plugin marketplace add nhattuan1305/SAP-MCP
+```
+
+Nếu repo đang để private, phải ghi tài khoản GitHub vào URL. Không thì git báo
+lỗi "Cannot prompt because user interactivity has been disabled":
+
+```text
+/plugin marketplace add https://<github-user>@github.com/nhattuan1305/SAP-MCP.git
+```
+
+**2. Cài plugin**
+
+```text
+/plugin install sap-mcp@sap-mcp
+```
+
+Claude Code hỏi phạm vi cài:
+
+- *user*: cho bạn, mọi project trên máy này;
+- *project*: ghi vào `.claude/settings.json`, ai clone project đó cũng được
+  mời cài plugin;
+- *local*: cho bạn, chỉ project này (`.claude/settings.local.json`, không
+  commit). Tương đương `claude plugin install sap-mcp@sap-mcp --scope local`.
+
+Cài xong thì khởi động lại Claude Code.
+
+**3. Chuẩn bị máy và mở web admin**
+
+```text
+/sap-mcp:admin
+```
+
+Lệnh này kiểm tra máy. Thiếu [uv](https://docs.astral.sh/uv/) thì nó hỏi rồi
+mới cài. uv dùng để tải Python và thư viện. Sau đó lệnh kiểm tra đủ thư viện
+(`OK: ready`) và mở web admin ở http://127.0.0.1:8767. Lần đầu mất một hai phút
+để tải. Nếu lệnh vừa cài uv thì khởi động lại Claude Code một lần.
+
+**4. Thêm hệ SAP** trên web admin
+
+- Bấm "Thêm system", nhập Name, URL, Client, Username, Password, rồi "Lưu
+  system".
+- Bấm "Test kết nối" để thử đăng nhập.
+- Muốn agent sửa code hoặc debug thì mở hệ đó, bật "Cho phép agent ghi code",
+  "Cho phép agent debug", và khai package được phép ghi.
+
+**5. Kết nối**: gõ `/mcp`. Nếu `plugin:sap-mcp:sap-abap` báo failed (nó bật
+trước khi tải xong lần đầu), bấm reconnect. Hệ thêm sau được nhận ngay, không
+cần khởi động lại.
+
+**6. Kiểm tra**: nhờ Claude chạy `GetConnectionInfo`. Mỗi hệ phải trả về user
+SAP đăng nhập được.
+
+Thêm hệ xong có thể tắt web admin, tool vẫn chạy. Chạy lại `/sap-mcp:admin` khi
+cần thêm hệ hoặc đổi mật khẩu.
+
+Lưu ý:
+
+- Cấu hình nằm ở `~/.sap-mcp/systems.json`, dùng chung cả máy, cài phạm vi nào
+  cũng vậy. Update plugin không mất. Chép `systems.json` từ máy khác vào đó
+  cũng được.
+- Skill hiện dạng `sap-mcp:sap-mcp-<tool>`, server hiện là
+  `plugin:sap-mcp:sap-abap`. Đừng để thêm một server SAP-MCP trong `.mcp.json`
+  của project, vì tool sẽ hiện hai lần.
+- Plugin chạy chế độ focused (75 tool).
+- Mỗi cửa sổ Claude Code chạy một server riêng, nên debug session tính theo
+  cửa sổ.
+- Web admin của plugin dùng port 8767. Port 8766 để cho `run.bat` và web admin
+  của ADT-MCP.
+- Cập nhật lên commit mới nhất: `/plugin marketplace update sap-mcp`. Repo
+  private không tự cập nhật ngầm.
+- Muốn sửa code server thì clone repo và làm theo phần "Cài đặt để phát triển"
+  bên dưới.
+
+#### Gỡ cài đặt
+
+1. Tắt web admin nếu đang chạy (dừng background task của nó, hoặc đóng
+   session đã bật nó).
+2. Gỡ plugin, đúng phạm vi đã cài:
+
+   ```text
+   /plugin uninstall sap-mcp@sap-mcp
+   ```
+
+   hoặc `claude plugin uninstall sap-mcp@sap-mcp --scope local` (`user`,
+   `project`). Khởi động lại Claude Code.
+3. Gỡ marketplace, nếu không còn plugin nào khác lấy từ nó:
+
+   ```text
+   /plugin marketplace remove sap-mcp
+   ```
+
+4. Tuỳ chọn: xoá `~/.sap-mcp` để xoá các hệ và mật khẩu đã lưu. Các bước trên
+   không xoá thư mục này. Giữ lại nếu có thể cài lại.
+
+   ```powershell
+   Remove-Item -Recurse -Force "$env:USERPROFILE\.sap-mcp"
+   ```
+
+## Cài đặt để phát triển
 
 ```bash
 pip install -e ".[dev]"

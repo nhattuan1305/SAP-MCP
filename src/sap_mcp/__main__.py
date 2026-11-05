@@ -59,8 +59,8 @@ def configure_logging() -> None:
 def main() -> None:
     configure_logging()
     root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-    systems_path = os.environ.get("SAP_MCP_SYSTEMS",
-                                  os.path.join(root, "systems.json"))
+    systems_path = os.path.expanduser(os.environ.get(
+        "SAP_MCP_SYSTEMS", os.path.join(root, "systems.json")))
     port = int(os.environ.get("SAP_MCP_PORT", "8766"))
 
     registry = SystemRegistry(systems_path)

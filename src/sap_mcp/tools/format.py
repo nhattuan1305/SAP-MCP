@@ -3,7 +3,9 @@ from ..config.registry import System
 
 def systems(rows: list[System]) -> str:
     if not rows:
-        return "No systems configured. Open the web admin (http://127.0.0.1:8766) to add one."
+        return ("No systems configured. Add one in the web admin (run /sap-mcp:admin when "
+                "installed as a plugin), or fill in systems.json (path in SAP_MCP_SYSTEMS, "
+                "see systems.example.json). Changes are picked up without a restart.")
     lines = ["Configured SAP systems:"]
     for s in rows:
         write = "on" if s.allow_write else "off"

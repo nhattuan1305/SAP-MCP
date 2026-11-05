@@ -1,0 +1,56 @@
+---
+description: Check this machine, install what sap-mcp needs (asks first), then open the web admin to add SAP systems
+allowed-tools: Bash, PowerShell, AskUserQuestion
+---
+
+Set up sap-mcp on this machine and open its web admin. Config lives in
+`~/.sap-mcp/systems.json`. Talk to the user in their language, short. Follow the steps in order.
+
+In every command below, copy `"${CLAUDE_PLUGIN_ROOT}"` exactly, quotes included.
+`UV` means `uv`, or the full path from step 1 when uv was just installed.
+
+## 1. uv
+
+Run `uv --version`. If it fails, ask the user (AskUserQuestion) whether to install uv,
+the tool that downloads Python and the packages. On yes:
+
+- Windows: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
+- macOS/Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
+
+This shell's PATH does not see it yet, so use the full path:
+`%USERPROFILE%\.local\bin\uv.exe` (Windows) or `~/.local/bin/uv`. Check it with `--version`.
+On no: stop and say sap-mcp cannot run without uv.
+
+## 2. Check
+
+Run in the foreground (the first run downloads Python and the packages, allow 5 minutes):
+
+```
+UV run --no-project --with-editable "${CLAUDE_PLUGIN_ROOT}" python -m sap_mcp.admin --check
+```
+
+- `OK: ready` → step 3.
+- Anything else (network, proxy): show the error and stop.
+
+## 3. Open the admin
+
+Run in the background (it keeps running; do not wait for it to exit):
+
+```
+UV run --no-project --with-editable "${CLAUDE_PLUGIN_ROOT}" python -m sap_mcp.admin
+```
+
+It opens http://127.0.0.1:8767 in the browser by itself. If it prints
+`ADMIN ALREADY RUNNING`, an admin was already up: it is reused and opened again.
+Port 8767, not 8766: 8766 is used by `run.bat` and by the adt-mcp admin.
+
+## 4. Tell the user
+
+- Add each SAP system in the page ("Thêm system": name, URL, client, user, password),
+  then press "Test kết nối".
+- To let the agent change code or debug, open the system and turn on "Cho phép agent
+  ghi code" / "Cho phép agent debug", with the packages it may write to.
+- Then run `/mcp` and reconnect `plugin:sap-mcp:sap-abap` if it shows failed.
+  Systems added later are picked up without a restart.
+- If uv was installed in step 1: restart Claude Code once, so the SAP tools server finds uv.
+- The admin can be stopped when done; the SAP tools keep working.

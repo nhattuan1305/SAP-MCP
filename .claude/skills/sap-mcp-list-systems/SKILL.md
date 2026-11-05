@@ -47,8 +47,9 @@ ListSystems()
   client still returns rows, just another client's rows.
 - Only the write switch is shown. `allow_delete` and `allow_debug` are not
   listed; a tool that needs them says so when it is refused.
-- "No systems configured" means nobody added one yet: the web admin at
-  `http://127.0.0.1:8766` is where systems are added.
+- "No systems configured" means nobody added one yet. The user adds it in the
+  web admin (`/sap-mcp:admin` when installed as a plugin) or edits
+  `systems.json`. The server picks up the change without a restart.
 
 ## Related
 

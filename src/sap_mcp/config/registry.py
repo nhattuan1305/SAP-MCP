@@ -1,9 +1,12 @@
 """Danh mục hệ SAP, lưu bền vào một file JSON."""
 import json
+import logging
 import os
 import tempfile
 import threading
 from dataclasses import MISSING, dataclass, field, fields
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -75,11 +78,31 @@ class SystemRegistry:
     def __init__(self, path: str):
         self._path = path
         self._systems: dict[str, System] = {}
+        self._stamp: tuple[int, int] | None = None
         self._lock = threading.Lock()
         self._load()
 
+    def _file_stamp(self) -> tuple[int, int] | None:
+        try:
+            st = os.stat(self._path)
+        except FileNotFoundError:
+            return None
+        return st.st_mtime_ns, st.st_size
+
+    def _reload_if_changed(self) -> None:
+        """Pick up edits from another process (the plugin's web admin, a hand edit)."""
+        if self._file_stamp() == self._stamp:
+            return
+        try:
+            self._load()
+        except (OSError, ValueError, TypeError) as e:
+            # A half-saved hand edit: keep the last good systems until the file changes again.
+            log.warning("Ignoring changed %s: %s", self._path, e)
+
     def _load(self) -> None:
-        if not os.path.exists(self._path):
+        self._stamp = self._file_stamp()
+        if self._stamp is None:
+            self._systems = {}
             return
         try:
             with open(self._path, encoding="utf-8") as f:
@@ -97,6 +120,7 @@ class SystemRegistry:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(raw, f, indent=2, ensure_ascii=False)
             os.replace(tmp, self._path)
+            self._stamp = self._file_stamp()
         except BaseException:
             # đừng để lại file tạm khi ghi hỏng
             if os.path.exists(tmp):
@@ -104,17 +128,23 @@ class SystemRegistry:
             raise
 
     def list(self) -> list[System]:
-        return list(self._systems.values())
+        with self._lock:
+            self._reload_if_changed()
+            return list(self._systems.values())
 
     def get(self, name: str) -> System:
-        return self._systems[name]
+        with self._lock:
+            self._reload_if_changed()
+            return self._systems[name]
 
     def upsert(self, system: System) -> None:
         with self._lock:
+            self._reload_if_changed()  # don't overwrite systems another process just added
             self._systems[system.name] = system
             self._save()
 
     def delete(self, name: str) -> None:
         with self._lock:
+            self._reload_if_changed()
             self._systems.pop(name, None)
             self._save()

@@ -54,12 +54,15 @@ def parse_discovery(data: bytes) -> set[str]:
 
 class Capabilities:
     def __init__(self):
-        self._cache: dict[str, set[str]] = {}
+        self._cache: dict[str, tuple[str, set[str]]] = {}
 
     def collections(self, session: AdtSession) -> set[str]:
-        name = session.system.name
-        if name in self._cache:
-            return self._cache[name]
+        name, url = session.system.name, session.system.url
+        cached = self._cache.get(name)
+        # Keyed by url too: systems.json can be edited by another process
+        # (the plugin's web admin) without anyone calling invalidate here.
+        if cached and cached[0] == url:
+            return cached[1]
         try:
             resp = session.get(DISCOVERY, accept="application/atomsvc+xml",
                                action="reading ADT discovery")
@@ -73,7 +76,7 @@ class Capabilities:
             # admin sửa cấu hình — lần gọi sau phải thử lại.
             return set()
         found = parse_discovery(resp.content)
-        self._cache[name] = found
+        self._cache[name] = (url, found)
         return found
 
     def has(self, session: AdtSession, feature: str) -> bool:

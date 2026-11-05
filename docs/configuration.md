@@ -93,7 +93,7 @@ một report treo sẽ giữ một work process của SAP rất lâu mà không 
 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
-| `SAP_MCP_SYSTEMS` | `./systems.json` | Đường dẫn file cấu hình |
+| `SAP_MCP_SYSTEMS` | `./systems.json` | Đường dẫn file cấu hình, nhận `~`. Server tự nạp lại khi file đổi. Plugin dùng `~/.sap-mcp/systems.json` |
 | `SAP_MCP_TRANSPORT` | `http` | `stdio` để MCP client tự bật server, không có web admin (xem README) |
 | `SAP_MCP_PORT` | `8766` | Cổng HTTP |
 | `SAP_MCP_MODE` | `focused` | `focused` (75 tool) hoặc `expert` (88 tool) |
