@@ -5,8 +5,29 @@ import os
 import tempfile
 import threading
 from dataclasses import MISSING, dataclass, field, fields
+from urllib.parse import urlsplit
 
 log = logging.getLogger(__name__)
+
+# HTTPS port of SAP instance 00 (443<NN>); used when only a host is given.
+DEFAULT_PORT = 44300
+
+
+def normalize_url(value: str) -> str:
+    """'10.0.0.5' -> 'https://10.0.0.5:44300'; '10.0.0.5:44301' keeps the port;
+    a full URL is kept as is."""
+    v = (value or "").strip().rstrip("/")
+    if "://" in v:
+        return v
+    try:
+        parts = urlsplit("//" + v)
+        port = parts.port
+    except ValueError:
+        parts, port = None, None
+    if not v or parts is None or not parts.hostname or parts.path:
+        raise ValueError(f"invalid application server {value!r}: "
+                         "use an IP or host name, e.g. 10.0.0.5 or 10.0.0.5:44301")
+    return f"https://{v}" if port else f"https://{v}:{DEFAULT_PORT}"
 
 
 @dataclass
@@ -46,7 +67,7 @@ class System:
     def from_dict(cls, name: str, d: dict) -> "System":
         if "url" not in d:
             raise ValueError(f"system {name!r} is missing the required field 'url'")
-        kwargs = {"name": name, "url": d["url"]}
+        kwargs = {"name": name, "url": normalize_url(d["url"])}
         for key, default in _DEFAULTS.items():
             kwargs[key] = d.get(key, default)
         # Ép kiểu số: web admin gửi mọi thứ dưới dạng chuỗi, và một timeout là

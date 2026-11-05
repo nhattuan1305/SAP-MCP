@@ -357,8 +357,9 @@ fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
       <fieldset class="group">
         <legend class="group-title"><span data-icon="plug"></span>Kết nối</legend>
         <div class="field">
-          <label for="e-url">URL <span class="req" aria-hidden="true">*</span></label>
-          <input class="input mono" id="e-url" type="url" required placeholder="https://10.0.0.5:44300" autocomplete="off" spellcheck="false">
+          <label for="e-url">Application Server <span class="req" aria-hidden="true">*</span></label>
+          <input class="input mono" id="e-url" required placeholder="10.0.0.5" autocomplete="off" spellcheck="false" aria-describedby="e-url-help">
+          <span class="help" id="e-url-help">IP hoặc host. Port khác 44300 thì ghi thêm, vd 10.0.0.5:44301.</span>
           <span class="ferr" id="e-url-err" hidden></span>
         </div>
         <div class="grid2">
@@ -495,8 +496,9 @@ fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
       </div>
       <div class="grid3">
         <div class="field">
-          <label for="a-url">URL <span class="req" aria-hidden="true">*</span></label>
-          <input class="input mono" id="a-url" type="url" required placeholder="https://10.0.0.5:44300" autocomplete="off" spellcheck="false">
+          <label for="a-url">Application Server <span class="req" aria-hidden="true">*</span></label>
+          <input class="input mono" id="a-url" required placeholder="10.0.0.5" autocomplete="off" spellcheck="false" aria-describedby="a-url-help">
+          <span class="help" id="a-url-help">IP hoặc host. Port khác 44300 thì ghi thêm, vd 10.0.0.5:44301.</span>
           <span class="ferr" id="a-url-err" hidden></span>
         </div>
         <div class="field" style="grid-column: span 2">
@@ -926,9 +928,11 @@ async function submitWith(btn, label, fn) {
     btn.replaceChildren(icon('check'), h('span', { class: 'lbl', text: label }));
   }
 }
-const validUrl = v => { try { const u = new URL(v); return u.protocol === 'https:' || u.protocol === 'http:'; } catch (_) { return false; } };
 const posInt = v => /^\d+$/.test(String(v).trim()) && parseInt(v, 10) > 0;
-const urlError = url => !url ? 'Bắt buộc nhập URL.' : !validUrl(url) ? 'URL không hợp lệ (cần https://…).' : '';
+// The server turns "10.0.0.5" into https://10.0.0.5:44300 (registry.normalize_url).
+const urlError = url => !url ? 'Bắt buộc nhập Application Server.' : /\s/.test(url) ? 'Không được có khoảng trắng.' : '';
+// Show the short form back in Edit when the URL is just the default https + 44300.
+const serverOf = u => /^https:\/\/[^/]+:44300\/?$/.test(u || '') ? u.slice(8).replace(/:44300\/?$/, '') : (u || '');
 
 /* ================= Edit ================= */
 const editDlg = $('#editDlg');
@@ -947,7 +951,7 @@ function openEdit(name) {
   if (!s) { toast('Không tìm thấy system ' + name, { kind: 'err' }); return; }
   editing = name;
   $('#eName').textContent = s.name;
-  $('#e-url').value = s.url || '';
+  $('#e-url').value = serverOf(s.url);
   $('#e-client').value = s.client || '';
   $('#e-language').value = s.language || '';
   $('#e-username').value = s.username || '';

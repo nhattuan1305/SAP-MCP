@@ -22,7 +22,7 @@ web admin (http://127.0.0.1:8766).
 
 | Trường | Mặc định | Ý nghĩa |
 |---|---|---|
-| `url` | (bắt buộc) | `https://host:port` của hệ SAP |
+| `url` | (bắt buộc) | `https://host:port` của hệ SAP. Ghi mỗi IP/host (ô "Application Server" trên web admin) thì tự thành `https://<host>:44300`; ghi `host:port` thì giữ port đó |
 | `client` | `100` | `sap-client` |
 | `language` | `EN` | `sap-language`, cũng là ngôn ngữ của thông báo lỗi |
 | `username` / `password` | (trống) | Basic auth |

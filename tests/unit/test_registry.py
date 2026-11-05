@@ -192,3 +192,23 @@ def test_upsert_keeps_systems_added_by_another_process(tmp_path):
     _write(p, {"DEV": {"url": "u"}})
     reg.upsert(System.from_dict("QAS", {"url": "q"}))
     assert set(json.loads(p.read_text(encoding="utf-8"))) == {"DEV", "QAS"}
+
+
+@pytest.mark.parametrize("given, url", [
+    ("10.0.0.5", "https://10.0.0.5:44300"),
+    (" 10.0.0.5 ", "https://10.0.0.5:44300"),
+    ("sapdev.corp", "https://sapdev.corp:44300"),
+    ("10.0.0.5:44301", "https://10.0.0.5:44301"),
+    ("https://10.0.0.5:44300/", "https://10.0.0.5:44300"),
+    ("http://10.0.0.5:8000", "http://10.0.0.5:8000"),
+])
+def test_application_server_becomes_url(given, url):
+    from sap_mcp.config.registry import normalize_url
+    assert normalize_url(given) == url
+    assert System.from_dict("DEV", {"url": given}).url == url
+
+
+@pytest.mark.parametrize("bad", ["", "10.0.0.5:abc", "10.0.0.5/sap"])
+def test_invalid_application_server_is_rejected(bad):
+    with pytest.raises(ValueError):
+        System.from_dict("DEV", {"url": bad})
