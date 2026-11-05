@@ -33,6 +33,8 @@ CREATE_ROOTS = {
              'xmlns:srvd="http://www.sap.com/adt/ddic/srvdsources"'),
     "SRVB": ("srvb:serviceBinding",
              'xmlns:srvb="http://www.sap.com/adt/ddic/ServiceBindings"'),
+    "DCLS": ("dcl:dclSource",
+             'xmlns:dcl="http://www.sap.com/adt/acm/dclsources"'),
     "DEVC": ("pak:package", 'xmlns:pak="http://www.sap.com/adt/packages"'),
     "TABL": ("blue:blueSource", 'xmlns:blue="http://www.sap.com/wbobj/blue"'),
     "STRU": ("blue:blueSource", 'xmlns:blue="http://www.sap.com/wbobj/blue"'),
@@ -40,10 +42,13 @@ CREATE_ROOTS = {
              'xmlns:blue="http://www.sap.com/wbobj/dictionary/dtel"'),
     "DOMA": ("domain:domain",
              'xmlns:domain="http://www.sap.com/dictionary/domain"'),
+    "TTYP": ("ttyp:tableType",
+             'xmlns:ttyp="http://www.sap.com/dictionary/tabletype"'),
 }
 
 
-DDIC_STRICT_ACCEPT = {"TABL", "STRU", "DTEL", "DOMA", "DDLS", "DDLX", "SRVD"}
+DDIC_STRICT_ACCEPT = {"TABL", "STRU", "DTEL", "DOMA", "DDLS", "DDLX", "SRVD",
+                      "DCLS", "TTYP", "ENQU", "SRVB"}
 
 
 def parse_lock_handle(data: bytes) -> str:
@@ -127,15 +132,28 @@ def build_creation_body(object_type: str, name: str, package: str,
             f'adtcore:masterLanguage={quoteattr(lang)}')
     if k.code == "SRVD":
         head += ' srvd:srvdSourceType="S"'
+    extra = ""
     if k.code == "SRVB":
         if not service_definition:
             raise ValueError("SRVB requires service_definition")
-        head += (f' srvb:services={quoteattr(service_definition.upper())}'
-                 f' srvb:bindingtype="odata"'
-                 f' srvb:version={quoteattr(binding_version)}')
+        version = (binding_version or "V2").upper()
+        if version not in ("V2", "V4"):
+            raise ValueError("binding_version must be V2 or V4")
+        # Shape of a GET of an existing binding. Attributes on the root
+        # instead answer 500 "No implementation was selected for the current
+        # BAdI" (measured on 758). Category 0 = UI, 1 = Web API.
+        extra = (f'  <srvb:services srvb:name={quoteattr(obj)}>'
+                 f'<srvb:content srvb:version="0001">'
+                 f'<srvb:serviceDefinition adtcore:name='
+                 f'{quoteattr(service_definition.strip().upper())}/>'
+                 f'</srvb:content></srvb:services>\n'
+                 f'  <srvb:binding srvb:type="ODATA" '
+                 f'srvb:version={quoteattr(version)} srvb:category="0">'
+                 f'<srvb:implementation adtcore:name={quoteattr(obj)}/>'
+                 f'</srvb:binding>\n')
     body = (f'{head}>\n'
             f'  <adtcore:packageRef adtcore:name={quoteattr(pkg)}/>\n'
-            f'</{root}>')
+            f'{extra}</{root}>')
     return body
 
 
@@ -231,6 +249,18 @@ def delete(session: AdtSession, object_type: str, name: str,
     """Delete the object via the deletion API. Raises AdtError if SAP refuses."""
     path = uri.root_path(object_type, name, parent)
     action = f"deleting {uri.kind(object_type).code} {name.upper()}"
+    if uri.kind(object_type).code == "SRVB":
+        # The deletion API refuses a service binding with "cannot be created
+        # without a package" (measured on 758); lock + DELETE works.
+        handle = lock(session, object_type, name, parent)
+        try:
+            session.delete(path, stateful=True, action=action,
+                           params={"lockHandle": handle,
+                                   **({"corrNr": transport} if transport else {})})
+        finally:
+            unlock(session, object_type, name, handle, parent)
+        return {"ok": True, "strong": 0, "weak": 0, "transport": "",
+                "messages": []}
     tr = (f"<del:transportNumber>{escape(transport.strip().upper())}"
           f"</del:transportNumber>" if transport else "<del:transportNumber/>")
     result = _deletion(session, "delete",

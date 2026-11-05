@@ -68,6 +68,15 @@ def _is_sap_reserved_namespace(name: str) -> bool:
     return bool(m) and m.group(1).upper() in _SAP_NAMESPACE_EXTRA
 
 
+def gate_name(object_type: str, name: str) -> str:
+    """Name to pass to check_write. Customer lock objects are EZ*/EY*, so
+    gate the Z*/Y* part; ESFLIGHT (-> SFLIGHT) is still SAP standard."""
+    name = (name or "").strip()
+    if (object_type or "").strip().upper() == "ENQU" and name[:1].upper() == "E":
+        return name[1:]
+    return name
+
+
 def check_write(system: System, package: str, object_name: str,
                 transport: str | None = None,
                 enforce_transport: bool = True) -> str | None:

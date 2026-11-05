@@ -22,8 +22,9 @@ activate.
 - Changing a few lines → `EditSource`; resending the whole source risks
   dropping code you did not read.
 - Source is in a file on disk → `ImportFromFile`.
-- Domains, data elements, message classes, text elements → `WriteDomain`,
-  `WriteDataElement`, `WriteMessageClass`, `WriteTextElements`.
+- Domains, data elements, table types, lock objects, message classes,
+  text elements → `WriteDomain`, `WriteDataElement`, `WriteTableType`,
+  `WriteLockObject`, `WriteMessageClass`, `WriteTextElements`.
 
 ## Call
 
@@ -38,6 +39,9 @@ WriteSource(system, object_type, name, source, package=None, transport=None,
   `require_transport` is on. Get one from `ListTransports` or
   `CreateTransport`.
 - `parent`: the function group, for FUNC.
+- Source-based types: PROG, INCL, CLAS, INTF, FUNC, TABL and STRU (DDL
+  source, `define table ...`), DDLS, DDLX, BDEF, SRVD, DCLS (CDS access
+  control, `define role ...`).
 - `include`: CLAS only; `main`, `definitions`, `implementations`, `macros`,
   `testclasses`. A missing include (e.g. test classes) is created first.
 - `description`: used only on create; default `<TYPE> <NAME>`.

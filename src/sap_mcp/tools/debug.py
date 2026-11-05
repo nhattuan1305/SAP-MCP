@@ -73,7 +73,12 @@ def register(mcp, ctx: ToolContext, tool,
                        exception: str = "", msg_id: str = "", msg_no: str = "",
                        msg_type: str = "", include: str = "",
                        parent: str = "") -> str:
-        """Set a breakpoint. Previously set breakpoints stay in place.
+        """Set an external debugger breakpoint; returns its id and the resolved line. Previously set breakpoints stay active.
+
+        Use to start debugging: SetBreakpoint -> DebuggerListen -> RunReport /
+        RunClass / RunUnitTests -> DebuggerPoll -> DebuggerAttach. Prefer
+        DebuggerSetWatchpoint when the line is unknown but the variable is.
+        Needs allow_debug.
 
         kind="line" (default): stop at a line of object_type/name. The line
         must be an EXECUTABLE statement (SAP rejects DATA/TYPES/METHODS):
@@ -157,12 +162,12 @@ def register(mcp, ctx: ToolContext, tool,
 
     @tool("DeleteBreakpoint", group=GROUP)
     def delete_breakpoint(system: str, breakpoint_id: str) -> str:
-        """Delete a breakpoint by the id returned from SetBreakpoint (only ids set
-        by this server are accepted). breakpoint_id="*" deletes every breakpoint
-        this server has set.
+        """Delete a breakpoint by the id SetBreakpoint returned, or every breakpoint this server set with breakpoint_id="*".
 
-        A session already being debugged (attached) still stops at the old
-        breakpoints until DebuggerDetach."""
+        Use when debugging is finished, a breakpoint fires too often (inside a
+        loop) or sits on the wrong line. Only ids set by this server are
+        accepted. An attached session still stops at the old breakpoints until
+        DebuggerDetach."""
         def run(sys_obj):
             known = manager.breakpoint_ids(sys_obj)
             wanted = known if breakpoint_id.strip() == "*" else [breakpoint_id.strip()]
@@ -182,12 +187,11 @@ def register(mcp, ctx: ToolContext, tool,
 
     @tool("DebuggerListen", group=GROUP)
     def debugger_listen(system: str, seconds: int = 0) -> str:
-        """Start waiting for a debuggee in the BACKGROUND; returns immediately.
+        """Start a background listener that waits for code to stop at a breakpoint; returns immediately.
 
-        Returning immediately is intentional: you must call RunClass WHILE the
-        listener is waiting. After running the code, call DebuggerPoll to see
-        whether a debuggee was caught.
-
+        Use right after SetBreakpoint and BEFORE running the code with
+        RunReport, RunClass or RunUnitTests: without a waiting listener
+        breakpoints do not fire. Then call DebuggerPoll.
         seconds=0 (default) uses the system's `debug_listen_seconds`.
         """
         def run(sys_obj):
@@ -202,12 +206,20 @@ def register(mcp, ctx: ToolContext, tool,
 
     @tool("DebuggerPoll", group=GROUP)
     def debugger_poll(system: str) -> str:
-        """Debug session state: idle/listening/caught/attached/timeout/error."""
+        """Debug session state of a system (idle, listening, caught, attached, timeout, error), where the code is stopped, and the output of a finished background run.
+
+        Use after running code under a listener to see whether a breakpoint
+        was hit (caught -> DebuggerAttach), or when a run tool said it is
+        still running in the background."""
         return with_system(system, lambda s: fmt.debug_state(manager.poll(s)))
 
     @tool("DebuggerStopListener", group=GROUP)
     def debugger_stop_listener(system: str) -> str:
-        """Stop the background listener without releasing an attached debuggee."""
+        """Stop the background debug listener without releasing a debuggee that is already attached.
+
+        Use when a listener was started by mistake or DebuggerListen says one
+        is already running. Prefer DebuggerDetach to end a whole debug session
+        and get the run result."""
         def run(sys_obj):
             manager.stop(sys_obj)
             return f"OK: stopped the listener on system {sys_obj.name}"
@@ -215,7 +227,10 @@ def register(mcp, ctx: ToolContext, tool,
 
     @tool("DebuggerAttach", group=GROUP)
     def debugger_attach(system: str) -> str:
-        """Attach to a caught debuggee (see DebuggerPoll)."""
+        """Attach the debugger to code stopped at a breakpoint so its stack and variables can be read and it can be stepped; returns the stop position.
+
+        Use when DebuggerPoll shows state caught, or a run tool answered
+        "Stopped at breakpoint"."""
         def run(sys_obj):
             failed = manager.attach(sys_obj)
             if failed:
@@ -225,11 +240,12 @@ def register(mcp, ctx: ToolContext, tool,
 
     @tool("DebuggerDetach", group=GROUP)
     def debugger_detach(system: str) -> str:
-        """Release the debuggee to run to completion and clear the session state.
+        """End the debug session: release the stopped code to run to the end, clear the session state, and return the run's output if it finishes in time.
 
-        Also returns the result of the pending run if it finishes in time: this
-        is the only way to get the output of a RunReport/RunClass that stopped
-        at a breakpoint.
+        Use to finish every debug session, when the user says continue / let
+        it finish / stop debugging, or a run tool reports the system is
+        stopped at a debuggee. This is the only way to get the output of a
+        RunReport/RunClass that stopped at a breakpoint.
         """
         def run(sys_obj):
             had = manager.release(sys_obj)
@@ -246,24 +262,31 @@ def register(mcp, ctx: ToolContext, tool,
 
     @tool("DebuggerGetStack", group=GROUP)
     def debugger_get_stack(system: str) -> str:
-        """Call stack at the current stop."""
+        """ABAP call stack where the debugged code is stopped: program, line and event/method per frame.
+
+        Use after DebuggerAttach or DebuggerStep when the user asks where
+        execution is, who called this, or how the code got here."""
         return in_session(system, lambda s: fmt.debug_stack(dbg.get_stack(s)))
 
     @tool("DebuggerGetVariables", group=GROUP)
     def debugger_get_variables(system: str, names: list[str]) -> str:
-        """Variable values at the current stop. Variables must be named
-        explicitly, e.g. ['LV_TOTAL', 'LS_ROW-BUKRS', 'LT_TAB[1]', 'ME->MV_X'].
-        Internal tables: 'LT_TAB' for row count/size, 'LT_TAB[1:20]' reads
-        rows 1–20 (max 100), 'LT_TAB[3]-BUKRS' a single cell.
-        There is no way to list all variables: '@ROOT' returns nothing on NW 758."""
+        """Read values of named variables where the debugged code is stopped: scalars, structure fields, object attributes, internal table size and rows.
+
+        Use after DebuggerAttach when the user asks what a variable holds,
+        why a condition is false or what a table contains. Names are required
+        (there is no "list all"), e.g. ['LV_TOTAL', 'LS_ROW-BUKRS',
+        'LT_TAB[1]', 'ME->MV_X']. Internal tables: 'LT_TAB' gives row count,
+        'LT_TAB[1:20]' rows 1-20 (max 100), 'LT_TAB[3]-BUKRS' one cell."""
         return in_session(
             system, lambda s: fmt.debug_variables(
                 dbg.get_variables(s, _expand_rows(names))))
 
     @tool("DebuggerSetValue", group=GROUP)
     def debugger_set_value(system: str, variable: str, value: str) -> str:
-        """Change a variable's value at the current stop; the program continues
-        with the new value. E.g. variable='LV_TOTAL', value='99'."""
+        """Change a variable's value where the debugged code is stopped; execution continues with the new value.
+
+        Use to test a branch without changing code, force a condition, or
+        skip past bad data. E.g. variable='LV_TOTAL', value='99'."""
         def run(session):
             got = dbg.set_variable(session, variable, value)
             return f"OK: {variable.upper()} = {got or value}"
@@ -272,10 +295,12 @@ def register(mcp, ctx: ToolContext, tool,
     @tool("DebuggerSetWatchpoint", group=GROUP)
     def debugger_set_watchpoint(system: str, variable: str,
                                 condition: str = "") -> str:
-        """Stop when a variable changes value (and condition is true, e.g. 'LV_X > 10').
+        """Set a watchpoint in the attached debug session: stop when a variable changes value, optionally only when condition is true (e.g. 'LV_X > 10').
 
-        Set it AFTER attaching, then DebuggerStep('stepContinue'). It lives
-        with the debug session: releasing the debuggee removes it."""
+        Use when the user asks where a variable gets changed and the line is
+        unknown. Set it AFTER DebuggerAttach, then DebuggerStep('stepContinue').
+        Releasing the debuggee removes it. Prefer SetBreakpoint when the line
+        is known."""
         def run(session):
             rows = dbg.set_watchpoint(session, variable, condition)
             return "\n".join(
@@ -287,9 +312,14 @@ def register(mcp, ctx: ToolContext, tool,
     @tool("DebuggerStep", group=GROUP)
     def debugger_step(system: str, step_type: str = "stepOver",
                       target_uri: str = "") -> str:
-        """Take one step: stepInto/stepOver/stepReturn/stepContinue/
-        stepRunToLine/stepJumpToLine. Returns the line where execution stopped;
-        call DebuggerGetStack for the full call stack."""
+        """Move the debugged code forward and return the line where it stopped next.
+
+        Use after DebuggerAttach to step through code, follow a call, leave a
+        method or continue to the next breakpoint/watchpoint.
+        step_type: stepInto | stepOver (default) | stepReturn | stepContinue |
+        stepRunToLine / stepJumpToLine (target_uri = the target position).
+        If the program ends, returns its output. DebuggerGetStack shows the
+        full call stack."""
         def step(sys_obj):
             missing = manager.require_attached(sys_obj)
             if missing:
@@ -312,10 +342,11 @@ def register(mcp, ctx: ToolContext, tool,
 
     @tool("RunClass", group=GROUP)
     def run_class(system: str, name: str) -> str:
-        """Run a class that implements IF_OO_ADT_CLASSRUN and return its console output.
+        """Run a global class that implements IF_OO_ADT_CLASSRUN (its main method) and return the console output, like F9 in Eclipse.
 
-        This is Eclipse's F9 mechanism. It cannot run classic reports with a
-        selection screen: ADT REST has no endpoint for that.
+        Use to execute test or helper code written as a class. Prefer
+        RunReport for reports with a selection screen, RunUnitTests for ABAP
+        Unit test classes. Needs allow_debug.
         """
         def run(sys_obj):
             limit = manager.exec_timeout(sys_obj)
@@ -330,26 +361,21 @@ def register(mcp, ctx: ToolContext, tool,
                    variant: str = "",
                    max_rows: int = runner.DEFAULT_MAX_ROWS,
                    trace: bool = False) -> str:
-        """Run an ABAP report with a selection screen and return the ALV data,
-        or the text of a classic WRITE list (first max_rows lines).
+        """Run an executable ABAP report with selection-screen values or a variant; returns the ALV data or the classic WRITE list (first max_rows lines).
 
-        This is also the ONLY way to debug a report: external breakpoints do
-        not catch SE38 dialog sessions, only the external session this tool
-        creates.
+        Use when the user wants a report's output, or to debug a report: it is
+        the ONLY way, since breakpoints do not catch SE38 dialog sessions.
+        Prefer RunClass for IF_OO_ADT_CLASSRUN classes, RunQuery or
+        GetTableContents to read table data directly.
 
-        parameters: {"S_BUKRS": "1000"} or {"S_BUKRS": ["1000","2000"]} for a
-        range; a value with * or + is a pattern ({"S_MATNR": "TG1*"}), as on
-        the selection screen. Do not pass parameters together with variant.
-        An error message (type E/A) from the report is returned as an error;
-        status messages (type S) are discarded by SAP in this session.
-
-        trace=True measures performance of EXACTLY this run (not the
-        parameter-writing calls before it); then use ListTraces + GetTrace to
-        see the SQL report per table.
-
-        WRITES to SAP: before every run it rewrites the comment-only program
-        ZMCP_RUNNER_ARGS in $TMP (and installs ZCL_MCP_RUNNER if missing), so
-        it needs both allow_write and allow_debug.
+        parameters: {"S_BUKRS": "1000"} or {"S_BUKRS": ["1000", "2000"]} for a
+        range; a value with * or + is a pattern ({"S_MATNR": "TG1*"}). Do not
+        combine parameters with variant. Error messages (type E/A) come back
+        as errors; status messages (type S) are lost.
+        trace=True measures exactly this run; then ListTraces + GetTrace.
+        WRITES to SAP: rewrites the comment-only helper program
+        ZMCP_RUNNER_ARGS in $TMP before each run (installs ZCL_MCP_RUNNER if
+        missing), so needs allow_write and allow_debug.
         """
         def run(sys_obj):
             blocked = require_write(sys_obj)
@@ -366,17 +392,15 @@ def register(mcp, ctx: ToolContext, tool,
     @tool("GetScreen", group=GROUP)
     def get_screen(system: str, program: str, dynnr: str = "",
                    as_json: bool = False) -> str:
-        """A classic screen (dynpro), drawn as a character grid by exact
-        line/column, plus the element list (field name, position, length,
-        input/output), table controls and flow logic. Empty dynnr = list the
-        program's screens.
-        as_json=True returns SAP's raw attributes ({header, raw_containers,
-        raw_fields, flow_logic}): edit them and pass them straight to
-        CreateScreen to copy / modify any screen, including element types the
-        tool does not support natively.
+        """Read a classic dynpro screen (SE51) of a program: layout drawn as a character grid at real line/column, element list (name, position, length, input/output), table controls and flow logic. Empty dynnr lists the program's screens.
 
-        Reads via RPY_DYNPRO_READ in a helper class ($TMP) because ADT has no
-        endpoint for dynpros, so it needs both allow_write and allow_debug."""
+        Use to understand a screen, or before changing it with
+        CreateScreen(replace=True). Prefer GetGuiStatus for its toolbar and
+        function keys.
+        as_json=True returns SAP's raw attributes ({header, raw_containers,
+        raw_fields, flow_logic}) to edit and pass straight to CreateScreen,
+        also for element types CreateScreen does not support natively.
+        Needs allow_write and allow_debug (reads via a helper class in $TMP)."""
         def run(sys_obj):
             blocked = require_write(sys_obj)
             if blocked:
@@ -401,8 +425,11 @@ def register(mcp, ctx: ToolContext, tool,
     @tool("CreateScreen", group=GROUP)
     def create_screen(system: str, spec: dict, transport: str = "",
                       replace: bool = False) -> str:
-        """Create a screen (dynpro) for an existing program, then read it back and draw it.
-        replace=True overwrites an existing screen (change layout/flow logic).
+        """Create or overwrite a classic dynpro screen (SE51) of an existing program from a JSON spec, then read it back and draw it.
+
+        Use for a new screen, or with replace=True to change layout or flow
+        logic (read it with GetScreen first). Prefer CreateGuiStatus for the
+        screen's toolbar and title.
 
         spec = {program, screen: "0100", description, lines: 20, columns: 100,
           okcode: "OK_CODE",
@@ -435,9 +462,9 @@ def register(mcp, ctx: ToolContext, tool,
         program activated); a table control needs CONTROLS <tc> TYPE TABLEVIEW
         USING SCREEN <nr> and LOOP ... WITH CONTROL <tc> in PBO, plus a LOOP in PAI.
         Without replace nothing is overwritten (SAP reports ALREADY_EXISTS); a
-        newly created screen that fails to generate is removed automatically.
-        Passes all safety gates: the system allows writes, the program's package
-        is in write_packages, and a transport is given if the package is not local."""
+        new screen that fails to generate is removed automatically.
+        Needs allow_write and allow_debug, the program's package in
+        write_packages, and transport for a non-local package."""
         def run(sys_obj):
             blocked = require_write(sys_obj)
             if blocked:
@@ -470,9 +497,11 @@ def register(mcp, ctx: ToolContext, tool,
 
     @tool("GetGuiStatus", group=GROUP)
     def get_gui_status(system: str, program: str, status: str = "") -> str:
-        """A program's GUI statuses and titles (SE41): toolbar, F3/Shift+F3/F12
-        keys, other function keys, menus, active functions. Empty status = all
-        statuses. Reads via a helper class, so it needs allow_write + allow_debug."""
+        """Read a program's GUI statuses and title bars (SE41): application toolbar, F3/Shift+F3/F12 keys, other function keys, menus, active function codes. Empty status = all statuses.
+
+        Use to see which buttons and function codes a screen offers, or
+        before CreateGuiStatus(replace=True). Prefer GetScreen for the screen
+        layout. Needs allow_write and allow_debug (reads via a helper class)."""
         def run(sys_obj):
             blocked = require_write(sys_obj)
             if blocked:
@@ -484,7 +513,10 @@ def register(mcp, ctx: ToolContext, tool,
     @tool("CreateGuiStatus", group=GROUP)
     def create_gui_status(system: str, program: str, spec: dict,
                           transport: str = "", replace: bool = False) -> str:
-        """Add a GUI status (and title) to a program, then read it back.
+        """Add or replace a GUI status (application toolbar, function keys, menu) and optional title bar of an existing program (SE41), then read it back.
+
+        Use when a new screen needs its toolbar and title, or the user wants
+        to add or change buttons. Prefer CreateScreen for the screen layout.
 
         spec = {status: "STATUS_0100", description?,
           back?: "BACK", exit?: "EXIT", cancel?: "CANCEL", save?: "SAVE"
@@ -495,7 +527,8 @@ def register(mcp, ctx: ToolContext, tool,
         Use in PBO: SET PF-STATUS 'STATUS_0100'. SET TITLEBAR '0100'.
         Toolbar buttons get free function keys automatically (F5–F9, Shift/Ctrl+F...).
         An existing status is an error unless replace=True (replaces that status entirely).
-        Passes the same safety gates as CreateScreen."""
+        Needs allow_write and allow_debug, the program's package in
+        write_packages, and transport for a non-local package."""
         def run(sys_obj):
             blocked = require_write(sys_obj)
             if blocked:
@@ -524,17 +557,14 @@ def register(mcp, ctx: ToolContext, tool,
 
     @tool("GetSmartForm", group=GROUP)
     def get_smart_form(system: str, name: str, as_xml: bool = False) -> str:
-        """A Smart Form (SMARTFORMS): interface, global data, each page drawn as
-        a character grid at real coordinates (1 column = 0.5 cm, 1 line = 1 cm),
-        and the node tree of each window: text (line by line), table/loop/template,
-        events, graphics, conditions... Every node type is shown, with its simple
-        attributes.
+        """Read a Smart Form (SMARTFORMS): form interface, global data, each page drawn as a character grid at real coordinates (1 column = 0.5 cm, 1 line = 1 cm), and each window's node tree (texts, tables/loops/templates, events, graphics, conditions).
 
-        as_xml=True returns the raw XML (the SMARTFORMS download/upload format):
-        use it to get the exact snippet to change for WriteSmartForm(edits=...).
-        Reads the active version in the logon language: for a form originally in
-        Japanese, call with 'SYS:JA'. Goes through a helper class, so it needs
-        allow_write + allow_debug."""
+        Use to understand a form's layout, texts or logic, or before changing
+        it with WriteSmartForm. as_xml=True returns the raw XML (SMARTFORMS
+        download format) to copy exact snippets for WriteSmartForm(edits=...).
+        Reads the active version in the logon language: for a form maintained
+        in Japanese call with 'SYS:JA'. Needs allow_write and allow_debug
+        (reads via a helper class)."""
         def run(sys_obj):
             blocked = require_write(sys_obj)
             if blocked:
@@ -550,24 +580,24 @@ def register(mcp, ctx: ToolContext, tool,
     def write_smart_form(system: str, name: str, edits: list[dict] | None = None,
                          source: str = "", xml: str = "", package: str = "",
                          transport: str = "", replace: bool = False) -> str:
-        """Edit or create a Smart Form, save it active, generate it, then read it back and draw it.
+        """Change or create a Smart Form from its XML, save it active, generate it, then read it back and draw it.
 
-        The base XML is taken in this order: xml (verbatim) → source (copied
-        from another form, the form name is changed automatically) → the form
-        `name` itself. Then edits are applied:
-        [{old, new}] replaces text in the XML; each old must be present, and
-        EVERY match is replaced (text appears in both TEXT and T_TEXT). Get old
-        character-exact with GetSmartForm(as_xml=True). Example changing a text line:
+        Use to change a form's texts or layout, or to create a new form by
+        copying an existing one (preferred over writing XML from scratch:
+        many internal ids). Read it first with GetSmartForm.
+
+        Base XML, first match wins: xml (verbatim) -> source (another form,
+        renamed automatically) -> the form `name` itself. Then edits apply:
+        [{old, new}] replaces text in the XML; each old must be present and
+        EVERY match is replaced (text sits in both TEXT and T_TEXT). Copy old
+        character-exact from GetSmartForm(as_xml=True), e.g.
           edits=[{old: "<TDLINE>Email :</TDLINE>", new: "<TDLINE>E-mail :</TDLINE>"}]
-        Prefer copying/editing an existing form over writing XML from scratch
-        (many internal IDs).
-
-        Existing form: replace=True is required; the package stays the same. New
-        form: package is required. Passes all safety gates: the system allows
-        writes, Z/Y name, package in write_packages, and a transport if the
-        package is not local.
-        If the form has check errors nothing is saved and the error list is returned.
-        Writes in the same language it was read in (the XML records sf:language)."""
+        Existing form: replace=True is required and the package stays. New
+        form: package is required. On check errors nothing is saved and the
+        errors are returned. Writes in the language recorded in the XML
+        (sf:language); the logon language must match.
+        Needs allow_write and allow_debug, a Z/Y name, the package in
+        write_packages, and transport for a non-local package."""
         def run(sys_obj):
             blocked = require_write(sys_obj)
             if blocked:
@@ -615,23 +645,22 @@ def register(mcp, ctx: ToolContext, tool,
                     external_id: str = "", user: str = "", date_from: str = "",
                     date_to: str = "", lognumber: str = "", max_logs: int = 10,
                     problems_only: bool = False) -> str:
-        """Application logs (SLG1), newest first, each with its messages
-        (type E/W/I/S/A, message id and number, text; up to 100 per log).
+        """Read application logs (SLG1), newest first, each with its messages (type E/W/I/S/A, message id and number, text; up to 100 per log).
 
-        Use it when an error produced no short dump but was written to a log
-        (background processing, interfaces, workflows, IDocs, APIs...).
-        Filters (all optional, combined with AND; '*' wildcards in object,
-        subobject, external_id, user):
-          object="LCM_JOBS", subobject="LCA"  — log object / subobject (SLG0)
-          external_id="4500001234"            — external number (e.g. a document)
-          user="BATCHUSER", date_from="2026-10-28", date_to="20261028"
-          lognumber="57820816"                — one log (leading zeros optional)
+        Use when an error left no short dump but was written to a log:
+        background processing, interfaces, IDocs, workflows, APIs, or "check
+        SLG1". Prefer ListDumps for runtime errors that dumped, GetJobLog for
+        background job logs (SM37).
+        Filters, all optional and combined with AND; '*' allowed in object,
+        subobject, external_id, user:
+          object="ZDEMO", subobject="IMPORT"  log object / subobject (SLG0)
+          external_id="4500001234"            external number, e.g. a document
+          user="DEVUSER", date_from="2026-10-28", date_to="20261028"
+          lognumber="12345678"                one log (leading zeros optional)
           max_logs=10 (max 50)
-          problems_only=True — only logs with errors/warnings, only E/A/X/W messages
+          problems_only=True                  only logs with E/A/X/W messages
         Without filters the newest logs of the whole client are returned.
-
-        Reads via BAL_DB_LOAD in a helper class ($TMP) because ADT has no
-        endpoint for log content, so it needs both allow_write and allow_debug."""
+        Needs allow_write and allow_debug (reads via a helper class in $TMP)."""
         def run(sys_obj):
             blocked = require_write(sys_obj)
             if blocked:
@@ -645,17 +674,14 @@ def register(mcp, ctx: ToolContext, tool,
     @tool("GetJobLog", group=GROUP)
     def get_job_log(system: str, job_name: str, job_count: str = "",
                     user: str = "", max_jobs: int = 5) -> str:
-        """Background jobs (SM37) newest first: status, start/end, user, plus
-        the job log of the newest job (or of job_count), last 200 lines.
+        """Read background job runs (SM37), newest first: status, start/end, user, plus the job log (last 200 lines) of the newest run or of job_count.
 
-        job_name="ZMY_JOB" (required, '*' wildcards allowed, e.g. "Z*").
-        job_count="10360700" picks one run; user filters by the user who
-        scheduled the job; max_jobs=5 (max 50).
-        Example: GetJobLog("DEV", "SAP_FICA_CLEAN_MASTER_DATA") shows why the
-        last run was canceled.
-
-        Reads via BP_JOBLOG_READ in a helper class ($TMP), so it needs both
-        allow_write and allow_debug."""
+        Use when a background job failed or was canceled, or the user asks
+        what a job did. Prefer GetAppLog for application logs (SLG1) the job
+        wrote, ListDumps if it dumped.
+        job_name is required ('*' allowed, e.g. "Z*"). job_count picks one
+        run; user = who scheduled the job; max_jobs=5 (max 50).
+        Needs allow_write and allow_debug (reads via a helper class in $TMP)."""
         def run(sys_obj):
             blocked = require_write(sys_obj)
             if blocked:
@@ -667,7 +693,11 @@ def register(mcp, ctx: ToolContext, tool,
 
     @tool("RunUnitTests", group=GROUP)
     def run_unit_tests(system: str, object_type: str, name: str) -> str:
-        """Run ABAP Unit tests for an object."""
+        """Run the ABAP Unit tests of one object (class, program, function group); returns PASS/FAIL per test method with the failure message, and totals.
+
+        Use when the user asks to run tests or to check that a change did not
+        break them. Prefer RunATC for static quality checks (it also runs
+        unit tests, but is slower). Needs allow_debug."""
         def work(session, limit):
             rows = execute.run_unit_tests(session, object_type, name,
                                           timeout=limit)

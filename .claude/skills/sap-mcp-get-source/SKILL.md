@@ -30,8 +30,8 @@ GetSource(system, object_type='', name='', parent=None, include=None,
 
 - `uri`: the uri in `[ ]` from `SearchObject` / `GetPackage` / version list.
   Replaces `object_type` + `name`.
-- `object_type`: PROG, CLAS, INTF, INCL, FUNC, DDLS, DDLX, BDEF, SRVD, TABL,
-  STRU, ENHO.
+- `object_type`: PROG, CLAS, INTF, INCL, FUNC, DDLS, DDLX, BDEF, SRVD, DCLS,
+  TABL, STRU, ENHO.
 - `parent`: function group for FUNC. Leave empty and the server looks it up
   in TFDIR.
 - `include`: CLAS only. `definitions`, `implementations`, `macros`,

@@ -295,3 +295,48 @@ def test_delete_raises_when_sap_does_not_delete():
 
     with pytest.raises(AdtError, match="ZCL_A does not exist"):
         crud.delete(sess(handler), "CLAS", "zcl_a")
+
+
+def test_creation_body_srvb_carries_service_and_binding_version():
+    import xml.etree.ElementTree as ET
+    ns = "{http://www.sap.com/adt/ddic/ServiceBindings}"
+    root = ET.fromstring(crud.build_creation_body(
+        "SRVB", "zui_demo_o4", "$tmp", "d", "EN",
+        service_definition="zui_demo", binding_version="v4"))
+    sd = root.find(f"{ns}services/{ns}content/{ns}serviceDefinition")
+    assert sd.attrib["{http://www.sap.com/adt/core}name"] == "ZUI_DEMO"
+    assert root.find(f"{ns}binding").attrib[f"{ns}version"] == "V4"
+
+
+def test_creation_body_srvb_rejects_unknown_version():
+    with pytest.raises(ValueError, match="V2 or V4"):
+        crud.build_creation_body("SRVB", "z_bind", "$tmp", "d", "EN",
+                                 service_definition="zsd", binding_version="V3")
+
+
+def test_lock_object_cannot_be_created_as_empty_shell():
+    with pytest.raises(ValueError, match="ENQU"):
+        crud.build_creation_body("ENQU", "ezdemo", "$tmp", "d", "EN")
+
+
+def test_delete_srvb_uses_lock_and_delete_not_the_deletion_api():
+    seen = []
+
+    def handler(request):
+        if csrf(request):
+            return httpx.Response(200, headers={"x-csrf-token": "T"})
+        q = str(request.url.query)
+        seen.append((request.method, request.url.path.rsplit("/", 1)[-1].lower(),
+                     "LOCK" if "_action=LOCK" in q else
+                     "UNLOCK" if "_action=UNLOCK" in q else ""))
+        if "_action=LOCK" in q:
+            return httpx.Response(200, content=(
+                b'<asx:abap xmlns:asx="http://www.sap.com/abapxml"><asx:values>'
+                b'<DATA><LOCK_HANDLE>LH1</LOCK_HANDLE></DATA></asx:values>'
+                b'</asx:abap>'))
+        return httpx.Response(200)
+
+    crud.delete(sess(handler), "SRVB", "zui_demo_o4")
+    assert seen == [("POST", "zui_demo_o4", "LOCK"),
+                    ("DELETE", "zui_demo_o4", ""),
+                    ("POST", "zui_demo_o4", "UNLOCK")]

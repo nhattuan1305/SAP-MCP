@@ -19,9 +19,9 @@ web admin thay vì sửa file.
 Windows: nhấp đúp `run.bat`, hoặc:
 
 ```bat
-run.bat              :: cổng 8766, chế độ focused (72 tool)
+run.bat              :: cổng 8766, chế độ focused (75 tool)
 run.bat 8767         :: đổi cổng
-run.bat 8767 expert  :: đổi cổng + bật đủ 85 tool
+run.bat 8767 expert  :: đổi cổng + bật đủ 88 tool
 ```
 
 `run.bat` tự đặt console về UTF-8, tự tạo `systems.json` từ file mẫu nếu chưa
@@ -39,7 +39,11 @@ xong phải restart server.
 ## Nối vào MCP client
 
 Chép `mcp.example.json` thành `.mcp.json` ở thư mục dự án (Claude Code), hoặc
-gộp phần `mcpServers` vào cấu hình của client:
+gộp phần `mcpServers` vào cấu hình của client. File mẫu có cả hai kiểu:
+`sap-mcp` (HTTP) và `sap-mcp-stdio`. Chỉ giữ một, để cả hai thì mỗi tool hiện
+hai lần.
+
+Kiểu HTTP:
 
 ```json
 {

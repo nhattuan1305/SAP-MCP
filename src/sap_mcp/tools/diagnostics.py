@@ -22,12 +22,13 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     @tool("ListDumps", group=GROUP)
     def list_dumps(system: str, user: str = "", error: str = "",
                    program: str = "", since: str = "", max_rows: int = 20) -> str:
-        """Most recent short dumps on the system (equivalent to ST22).
+        """List recent ABAP short dumps (ST22 runtime errors), newest first: time, user, error id, program, dump id.
 
-        user/error/program are case-insensitive CONTAINS matches; since is a
-        date, YYYY-MM-DD (also YYYYMMDD, DD.MM.YYYY, DD/MM/YYYY). Filtering runs on the MCP server side
-        because SAP ignores the $filter parameter of this endpoint and always
-        returns the full list.
+        Use when the user reports a crash, runtime error or "dump"; then read
+        one with GetDump. Prefer GetAppLog for errors written to an
+        application log without dumping, GetJobLog for failed background jobs.
+        user/error/program: case-insensitive contains matches. since: a date,
+        YYYY-MM-DD (also YYYYMMDD, DD.MM.YYYY, DD/MM/YYYY).
         """
         return call(ctx, system, lambda s: fmt.dumps(diag.list_dumps(
             s, user=user, error=error, program=program, since=since,
@@ -35,13 +36,13 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("GetDump", group=GROUP)
     def get_dump(system: str, dump_id: str, section: str = "summary") -> str:
-        """Content of one short dump. Get dump_id from ListDumps.
+        """Read one short dump by dump_id (from ListDumps).
 
-        section: summary (default: what happened, error analysis, where it
-        stopped, call stack) | source (the 20 lines before and after the
-        crash line, marked >>>>>; use GetSource for more) |
-        full (complete text, truncated) | meta (attributes and the chapter
-        index only).
+        Use after ListDumps to explain why a program crashed and where.
+        section: summary (default: what happened, error analysis, crash
+        location, call stack) | source (20 lines before and after the crash
+        line, marked >>>>>; GetSource for more) | full (complete text,
+        truncated) | meta (attributes and chapter index only).
         """
         return call(ctx, system, lambda s: fmt.dump_detail(
             diag.get_dump(s, dump_id, section)))
@@ -49,19 +50,20 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     @tool("StartTrace", group=GROUP)
     def start_trace(system: str, object_name: str,
                     object_type: str = "any", process_type: str = "") -> str:
-        """Create a measurement (trace) request restricted to one specific object.
+        """Create an ABAP runtime trace request (SAT performance measurement) for one object; its next run is measured.
 
-        object_name is REQUIRED: an unrestricted trace request immediately
-        captures the very call that created it, and returns figures for the
-        ADT machinery instead of your code, while still looking genuine.
-        Verified on NW 758.
+        Use when the user asks why something is slow or wants a performance
+        or SQL profile. Flow: StartTrace("ZDEMO_REPORT", "report") ->
+        RunReport/RunClass -> ListTraces -> GetTrace. RunReport(trace=True)
+        replaces this tool for one report run. Prefer GetSQLTraceState only to
+        check whether an ST05 trace is switched on.
 
+        object_name is REQUIRED: an unrestricted request measures the ADT call
+        itself instead of your code (verified on NW 7.58).
         object_type: any (default) | report | transaction | functionmodule |
-        url | sharedobjectsarea | sqlservice.
-
-        Sequence: StartTrace('ZPG_X', 'report') -> RunReport -> ListTraces ->
-        GetTrace. An unused request stays on the system and will measure a
-        later run; remove it with DeleteTraceRequest if you change your mind.
+        url | sharedobjectsarea | sqlservice. An unused request stays and
+        measures a later run; cancel it with DeleteTraceRequest.
+        Needs allow_debug.
         """
         def run(session):
             result = diag.start_trace(session, object_name,
@@ -82,22 +84,23 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("ListTraces", group=GROUP)
     def list_traces(system: str, max_rows: int = 20) -> str:
-        """Recorded performance measurements (traces)."""
+        """List recorded ABAP runtime traces (performance measurements): time, title, trace id.
+
+        Use after a traced run to get the trace_id for GetTrace, or to find
+        old traces to delete with DeleteTrace."""
         return call(ctx, system,
                     lambda s: fmt.traces(diag.list_traces(s, limit=max_rows)))
 
     @tool("GetTrace", group=GROUP)
     def get_trace(system: str, trace_id: str, view: str = "hitlist") -> str:
-        """Content of one measurement. Get trace_id from ListTraces.
+        """Read one runtime trace by trace_id (from ListTraces): where the time went.
 
-        view='hitlist' (default) returns the time profile per call, sorted by
-        descending net time. This is where you see what is slow.
-
-        view='db' returns database accesses per table: count, buffered count,
-        time. VERIFIED caveat: with the default trace parameters, the
-        program's own Open SQL is merged into the `<DB Access from Kernel>`
-        row, so this table is useful for comparing total time but cannot yet
-        pinpoint which SELECT statement in your code is responsible.
+        Use to find what is slow in a measured run.
+        view="hitlist" (default): time per call, sorted by net time.
+        view="db": database accesses per table (count, buffered count, time).
+        With default trace settings the program's own Open SQL is merged into
+        the `<DB Access from Kernel>` row, so "db" compares totals but cannot
+        pinpoint one SELECT.
         """
         def run(session):
             if (view or "").strip().lower() == "db":
@@ -107,7 +110,11 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("DeleteTrace", group=GROUP)
     def delete_trace(system: str, trace_id: str) -> str:
-        """Delete one measurement. Accumulated traces take up space on the system."""
+        """Delete one recorded runtime trace (measurement) by trace_id.
+
+        Use to clean up traces no longer needed; they take space on the
+        system. Prefer DeleteTraceRequest to cancel a pending request that has
+        not measured anything yet. Needs allow_debug."""
         def run(session):
             diag.delete_trace(session, trace_id)
             return f"OK: deleted measurement {trace_id.rsplit('/', 1)[-1]}"
@@ -115,8 +122,11 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("DeleteTraceRequest", group=GROUP)
     def delete_trace_request(system: str, request_id: str) -> str:
-        """Cancel a trace request (id as listed by StartTrace). Measurements
-        already recorded are not deleted."""
+        """Cancel a pending trace request (id as listed by StartTrace) so it does not measure later runs.
+
+        Use when the request is no longer wanted or the measurement was read.
+        Recorded measurements stay; delete them with DeleteTrace.
+        Needs allow_debug."""
         def run(session):
             diag.delete_trace_request(session, request_id)
             return f"OK: cancelled trace request {request_id.rsplit('/', 1)[-1]}"
@@ -124,12 +134,11 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("GetSQLTraceState", group=GROUP)
     def sql_trace_state(system: str) -> str:
-        """ST05 trace state: which trace types are on, who they filter on, who enabled them.
+        """Show the ST05 trace state: which trace types are switched on, their user/filter, and who switched them on and when.
 
-        Use it to detect a trace that was forgotten in the on state: it slows
-        down the whole system without any visible sign from outside. Trace
-        records are NOT served over ADT REST on NetWeaver 758; to see the
-        actual SQL statements use StartTrace + GetTrace, or open the Fiori
+        Use to detect a forgotten ST05 trace that slows down the whole
+        system. Does NOT return trace records (not served over ADT on NW
+        7.58); for SQL timing use StartTrace + GetTrace, or open the Fiori
         link this tool returns.
         """
         return call(ctx, system,

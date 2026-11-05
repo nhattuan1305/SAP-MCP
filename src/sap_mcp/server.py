@@ -47,6 +47,8 @@ Common workflows:
 - Who calls this object: FindReferences. If nothing calls it but the code still
   runs → it may be called dynamically: FindExitRegistrations (BTE, BAdI, customer exit).
 - Program errors: ListDumps → GetDump.
+- RAP service: WriteSource the DDLS, BDEF, SRVD (DCLS for access control) →
+  CreateObject SRVB (expert mode) → Activate → PublishServiceBinding.
 
 When an error occurs:
 - 'Unknown column' / table not found → GetTableStructure, SearchObject.

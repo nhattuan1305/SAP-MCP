@@ -3,6 +3,12 @@
     "sap-mcp": {
       "type": "http",
       "url": "http://127.0.0.1:8766/mcp"
+    },
+    "sap-mcp-stdio": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["-m", "sap_mcp"],
+      "env": { "SAP_MCP_TRANSPORT": "stdio", "PYTHONUTF8": "1" }
     }
   }
 }

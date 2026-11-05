@@ -27,29 +27,25 @@ def register(mcp, ctx: ToolContext, tool) -> None:
                    around: str = "", from_line: int = 0, to_line: int = 0,
                    context: int = source_mod.DEFAULT_CONTEXT,
                    uri: str = "") -> str:
-        """Read the ABAP source of any object type.
+        """Read the ABAP or CDS source code of one object (program, class, interface, include, function module, CDS view, behavior definition, ...), whole or a line window.
 
-        Fastest way: SearchObject returns a uri in [ ]; pass it directly as
-        uri=... without needing to know the object_type or function group.
+        Use to read or review code. Fastest: pass the uri shown in [ ] by
+        SearchObject/GetPackage as uri=..., no object_type needed.
+        Prefer GetObjectStructure for a class's method list, FindDefinition
+        for one symbol, GrepObjects to find text across objects,
+        GetTableStructure for the columns of a table or view.
 
-        object_type: PROG/CLAS/INTF/INCL/FUNC/DDLS/DDLX/BDEF/SRVD/TABL/STRU/ENHO.
+        object_type: PROG/CLAS/INTF/INCL/FUNC/DDLS/DDLX/BDEF/SRVD/DCLS/TABL/STRU/ENHO
+        (ENHO = source-code enhancements only, not BAdI implementations).
         FUGR and VIEW have no source: use GetFunctionGroup / GetTableStructure.
-        FUNC: parent is the function group name; leave it empty and the server
-        looks it up in TFDIR. If you don't know the object type, call
-        SearchObject first.
-        ENHO only reads source-code (hook) enhancement implementations, not
-        BAdI implementations.
-        include is for CLAS only: definitions|implementations|macros|testclasses.
-
-        Read a part instead of the whole object (saves context, and gives line
-        numbers for setting breakpoints):
-          around="SELECT"        - a window of ±context lines around the
-                                   first occurrence of this string OUTSIDE comments
-          from_line=100, to_line=160  - exactly that line range
-
-        With none of these, the full source is returned. ONLY the full source
-        may be passed to UpdateSource/WriteSource; overwriting an object with
-        a window deletes the rest of it.
+        Unknown type: call SearchObject first.
+        parent: function group of a FUNC (empty = looked up automatically).
+        include (CLAS only): definitions|implementations|macros|testclasses.
+        Partial read (saves context, gives line numbers for breakpoints):
+          around="SELECT"            ±context lines around the first match outside comments
+          from_line=100, to_line=160 exactly that range
+        Only the FULL source may be passed to WriteSource/UpdateSource;
+        writing back a window deletes the rest of the object.
         """
         def run(s):
             if uri:
@@ -65,25 +61,36 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("GetObjectStructure")
     def get_object_structure(system: str, name: str) -> str:
-        """Outline tree of a class or interface: methods and attributes by visibility."""
+        """Member outline of a class or interface: methods, attributes, types, events grouped by visibility (public/protected/private).
+
+        Use to see what a class offers or to find a method before reading
+        code. Prefer GetClassInfo when you also need superclass, interfaces
+        and includes; GetTypeHierarchy for subclasses; GetSource for code."""
         return call(ctx, system, lambda s: fmt.members(_class_or_interface(
             s, name, source_mod.object_structure,
             objectinfo.interface_structure)))
 
     @tool("GetClassInfo")
     def get_class_info(system: str, class_name: str) -> str:
-        """Class or interface metadata: superclass, interfaces, includes, components."""
+        """Header data of a class or interface: description, package, visibility, final/abstract, superclass, implemented interfaces, includes, plus its member list.
+
+        Use when the user asks what a class inherits from or implements.
+        Prefer GetObjectStructure for the member list only, GetTypeHierarchy
+        for the full inheritance tree or all implementing classes."""
         return call(ctx, system, lambda s: fmt.class_info(_class_or_interface(
             s, class_name, source_mod.class_info, objectinfo.interface_info)))
 
     @tool("GetPackage")
     def get_package(system: str, package: str, recursive: bool = False,
                     max_objects: int = search_mod.DEFAULT_MAX_OBJECTS) -> str:
-        """List the objects and subpackages in an ABAP package.
+        """List the objects (type, name, description, uri) and subpackages of an ABAP package (development class).
 
-        recursive=True walks the whole subtree. A large package yields
-        thousands of lines, so output is capped at max_objects and says so
-        clearly when truncated.
+        Use to see what a package contains or to collect uris for GetSource /
+        GrepObjects. Prefer SearchObject to find objects by name across
+        packages, GrepPackages to search text in a package's source.
+
+        recursive=True includes the whole subpackage tree. Output stops at
+        max_objects and says so when truncated.
         """
         def run(s):
             rows = search_mod.list_package(s, package, recursive, max_objects)
@@ -96,7 +103,10 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("GetFunctionGroup")
     def get_function_group(system: str, name: str) -> str:
-        """List the function modules in a function group."""
+        """List the function modules of a function group (FUGR), with their uris.
+
+        Use when the user names a function group, since a FUGR has no source
+        of its own. Read one module with GetSource(object_type="FUNC")."""
         return call(ctx, system, lambda s: fmt.objects(
             search_mod.function_group(s, name)))
 
@@ -104,7 +114,13 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     def syntax_check(system: str, object_type: str, name: str,
                      source: str | None = None,
                      parent: str | None = None) -> str:
-        """ABAP syntax check. With source=None, checks the version currently on the system."""
+        """Run the ABAP syntax check on one object; returns errors and warnings with line numbers.
+
+        Use to check code before or after writing it. source=None checks the
+        version saved on the system; with source, checks that text without
+        saving it. Prefer RunATC for quality, performance and security
+        findings, RunUnitTests to run tests.
+        parent: function group of a FUNC."""
         return call(ctx, system, lambda s: fmt.check_messages(
             devtools.syntax_check(s, object_type, name, source, parent)))
 
@@ -112,12 +128,14 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     def get_object_info(system: str, object_type: str, name: str,
                         parent: str | None = None,
                         include: str | None = None) -> str:
-        """Which transports the object is in (open/released, who owns them),
-        its package, and its version history (who saved it, when). Read an old
-        version with GetSource(uri=<uri in [ ]>) and compare it with the
-        current one by eye or with CompareSource.
-        FUNC: parent is the function group (leave empty to look it up).
-        include is for CLAS only (versions of testclasses, ...)."""
+        """Change history of one object: its package, the transport requests it is in (open/released, owner) and its version history (author, date, version uri).
+
+        Use when the user asks who changed an object, when, in which
+        transport, or wants an older version. Read an old version with
+        GetSource(uri=<version uri>) and compare it with the current source.
+        Prefer GetTransport for the contents of one transport request.
+        parent: function group of a FUNC (empty = looked up).
+        include (CLAS only): versions of one include, e.g. testclasses."""
         def run(s):
             group = parent
             if uri_mod.kind(object_type).code == "FUNC" and not group:
@@ -134,10 +152,15 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     @tool("GetTypeHierarchy")
     def get_type_hierarchy(system: str, name: str, object_type: str = "CLAS",
                            direction: str = "sub", max_results: int = 50) -> str:
-        """Inheritance tree of a class/interface.
-        direction='sub': subclasses, or every class implementing the interface
-        (use it to find implementations of a BAdI/interface); 'super':
-        superclasses + interfaces. Shows up to max_results entries plus the total."""
+        """Inheritance tree of a class or interface, with abstract/final flags.
+
+        Use to find subclasses, or every class implementing an interface
+        (e.g. implementations of a kernel BAdI interface). Prefer GetClassInfo
+        for the direct superclass and interfaces of one class, FindReferences
+        for all usages.
+        object_type: CLAS or INTF. direction="sub" (default): subclasses /
+        implementing classes; "super": superclasses and interfaces.
+        Shows max_results entries plus the total."""
         return call(ctx, system, lambda s: fmt.type_hierarchy(
             objectinfo.type_hierarchy(s, name, object_type, direction),
             max_results))
@@ -146,16 +169,17 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     def run_atc(system: str, object_type: str = "", name: str = "",
                 package: str = "", variant: str = "",
                 max_findings: int = 100) -> str:
-        """Quality check with the ABAP Test Cockpit (like Eclipse Run As > ATC).
+        """Run ABAP Test Cockpit (ATC) checks on one object or a whole package; returns findings by priority (P1 error, must fix; P2 should fix; P3 info).
 
-        One object (object_type + name) or a whole package. Empty variant =
-        the system's check variant. Also runs any ABAP Unit tests in the
-        object. Takes about 20-40 seconds per object; a large package can take
-        several minutes.
-        Results: P1 = error, must fix; P2 = should fix; P3 = information.
-        ABAP Cloud variants (e.g. ZABAP_CLOUD_DEVELOPMENT) report P1/P2 for
-        every dynpro, FORM, sy-...: for classic programs rerun with
-        variant='DEFAULT'."""
+        Use for code quality, performance, security or ABAP Cloud readiness
+        reviews (like Eclipse Run As > ATC). Also runs the object's ABAP Unit
+        tests. Prefer SyntaxCheck for syntax errors only (much faster),
+        RunUnitTests for test results only.
+
+        Pass object_type + name, or package. Empty variant = the system's
+        default check variant. ABAP Cloud variants flag every dynpro, FORM
+        and sy- field: for classic code rerun with variant="DEFAULT".
+        Takes 20-40 s per object, several minutes for a large package."""
         def run(s):
             if package.strip():
                 uris = [uri_mod.root_path("DEVC", package)]
@@ -169,36 +193,55 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("GetProgram", expert=True)
     def get_program(system: str, name: str) -> str:
-        """Read the source of an ABAP program (wrapper around GetSource)."""
+        """Read the full source of an ABAP program (PROG) by name.
+
+        Expert-mode shortcut for GetSource(object_type="PROG"). Prefer
+        GetSource, which also reads line windows and any object type."""
         return call(ctx, system,
                     lambda s: source_mod.get_source(s, "PROG", name))
 
     @tool("GetClass", expert=True)
     def get_class(system: str, name: str) -> str:
-        """Read the source of an ABAP class (wrapper around GetSource)."""
+        """Read the main source of a global ABAP class (CLAS) by name.
+
+        Expert-mode shortcut for GetSource(object_type="CLAS"). Prefer
+        GetSource, which also reads class includes and line windows."""
         return call(ctx, system,
                     lambda s: source_mod.get_source(s, "CLAS", name))
 
     @tool("GetInterface", expert=True)
     def get_interface(system: str, name: str) -> str:
-        """Read the source of an ABAP interface (wrapper around GetSource)."""
+        """Read the full source of a global ABAP interface (INTF) by name.
+
+        Expert-mode shortcut for GetSource(object_type="INTF"). Prefer
+        GetSource, which also reads line windows and any object type."""
         return call(ctx, system,
                     lambda s: source_mod.get_source(s, "INTF", name))
 
     @tool("GetInclude", expert=True)
     def get_include(system: str, name: str) -> str:
-        """Read the source of an ABAP include (wrapper around GetSource)."""
+        """Read the full source of an ABAP include program (INCL) by name.
+
+        Expert-mode shortcut for GetSource(object_type="INCL"). Prefer
+        GetSource, which also reads line windows and any object type."""
         return call(ctx, system,
                     lambda s: source_mod.get_source(s, "INCL", name))
 
     @tool("GetFunction", expert=True)
     def get_function(system: str, name: str, function_group: str = "") -> str:
-        """Read the source of a function module (leave the group empty to look it up)."""
+        """Read the full source of a function module (FUNC) by name.
+
+        Expert-mode shortcut for GetSource(object_type="FUNC"); empty
+        function_group = looked up automatically. Prefer GetSource, which also
+        reads line windows. GetFunctionGroup lists the modules of a group."""
         return call(ctx, system, lambda s: source_mod.get_source(
             s, "FUNC", name, function_group))
 
     @tool("GetClassInclude", expert=True)
     def get_class_include(system: str, class_name: str, include: str) -> str:
-        """Read one include of a class: definitions|implementations|macros|testclasses."""
+        """Read one include of a global class: definitions (local types), implementations (local classes, RAP handlers), macros, or testclasses (ABAP Unit).
+
+        Expert-mode shortcut for GetSource(object_type="CLAS", include=...).
+        Prefer GetSource, which also reads line windows."""
         return call(ctx, system, lambda s: source_mod.get_class_include(
             s, class_name, include))

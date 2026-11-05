@@ -6,7 +6,7 @@ returns on GET; the schema is a strict sequence.
 """
 from xml.sax.saxutils import escape, quoteattr
 
-from ..config.safety import check_write
+from ..config.safety import check_write, gate_name
 from ..transport.errors import AdtError, raise_for
 from ..transport.session import AdtSession
 from . import crud, devtools, uri
@@ -152,6 +152,110 @@ def data_element_xml(name: str, description: str, package: str,
             + body + "</dtel:dataElement></blue:wbobj>")
 
 
+ACCESS_TYPES = ("standard", "sorted", "hashed")
+
+
+def table_type_xml(name: str, description: str, package: str,
+                   row_type: str | None = None, data_type: str | None = None,
+                   length: int | None = None, decimals: int = 0,
+                   access: str = "standard", key_fields: list | None = None,
+                   unique: bool = False, language: str = "EN",
+                   master: str | None = None) -> str:
+    if bool(row_type) == bool(data_type):
+        raise ValueError("give either row_type (a DDIC structure, table or "
+                         "data element) or data_type (with length)")
+    access = (access or "standard").strip().lower()
+    if access not in ACCESS_TYPES:
+        raise ValueError(f"access must be one of {', '.join(ACCESS_TYPES)}")
+    keys = [k.strip().upper() for k in (key_fields or []) if k.strip()]
+    if access == "hashed":
+        unique = True
+    elif access == "standard" and unique:
+        raise ValueError("a standard table cannot have a unique key; use "
+                         "access='sorted' or 'hashed'")
+    if row_type:
+        kind, type_name, dtype, leng, dec = (
+            "dictionaryType", row_type.strip().upper(), "", 0, 0)
+    else:
+        kind, type_name = "predefinedAbapType", ""
+        dtype, leng, dec = (_data_type(data_type), int(length or 0),
+                            int(decimals or 0))
+    components = "".join(f"<ttyp:component ttyp:name={quoteattr(k)}/>"
+                         for k in keys)
+    return (_head("ttyp:tableType",
+                  'xmlns:ttyp="http://www.sap.com/dictionary/tabletype"',
+                  "TTYP", name, description, package, language, master)
+            + "<ttyp:rowType>" + _el("ttyp", "typeKind", kind)
+            + _el("ttyp", "typeName", type_name)
+            + "<ttyp:builtInType>" + _el("ttyp", "dataType", dtype)
+            + _el("ttyp", "length", f"{leng:06d}")
+            + _el("ttyp", "decimals", f"{dec:06d}")
+            + "</ttyp:builtInType><ttyp:rangeType/></ttyp:rowType>"
+            + "<ttyp:initialRowCount>00000</ttyp:initialRowCount>"
+            + _el("ttyp", "accessType", access)
+            + "<ttyp:primaryKey>"
+            + _el("ttyp", "definition", "keyComponents" if keys else "standard")
+            + _el("ttyp", "kind", "unique" if unique else "nonUnique")
+            + (f"<ttyp:components>{components}</ttyp:components>" if keys
+               else "<ttyp:components/>")
+            + "<ttyp:alias/></ttyp:primaryKey><ttyp:secondaryKeys>"
+            + "<ttyp:allowed>notSpecified</ttyp:allowed></ttyp:secondaryKeys>"
+            + "</ttyp:tableType>")
+
+
+LOCK_MODES = {"E": "write lock", "S": "read lock",
+              "X": "exclusive, not cumulative", "O": "optimistic"}
+
+
+def lock_object_xml(name: str, description: str, package: str, table: str,
+                    key_fields: list, parameters: list | None = None,
+                    lock_mode: str = "E", allow_rfc: bool = False,
+                    language: str = "EN", master: str | None = None) -> str:
+    """key_fields: all key columns of the table in order; parameters: the
+    ones the ENQUEUE_/DEQUEUE_ modules expose (default all)."""
+    if not name.strip().upper().startswith(("EZ", "EY")):
+        raise ValueError("a customer lock object name must start with EZ or EY")
+    mode = (lock_mode or "E").strip().upper()
+    if mode not in LOCK_MODES:
+        raise ValueError(f"lock_mode must be one of {', '.join(LOCK_MODES)}")
+    tab = table.strip().upper()
+    wanted = {p.strip().upper() for p in (parameters or key_fields)}
+    unknown = wanted - set(key_fields)
+    if unknown:
+        raise ValueError(f"{sorted(unknown)} not key fields of {tab}; lock "
+                         f"parameters must be key fields: {', '.join(key_fields)}")
+    params = "".join(
+        "<enqu:lockParameter>" + _el("enqu", "parameterWanted", _bool(f in wanted))
+        + _el("enqu", "parameterName", f) + _el("enqu", "tableName", tab)
+        + _el("enqu", "fieldName", f) + "</enqu:lockParameter>"
+        for f in key_fields)
+    return (_head("enqu:lockobject",
+                  'xmlns:enqu="http://www.sap.com/adt/ddic/enqu"',
+                  "ENQU", name, description, package, language, master)
+            + "<enqu:content>" + _el("enqu", "allowRFC", _bool(allow_rfc))
+            + "<enqu:primaryTable>" + _el("enqu", "tableName", tab)
+            + _el("enqu", "lockMode", mode) + "</enqu:primaryTable>"
+            + "<enqu:secondaryTables/>"
+            + f"<enqu:lockParameters>{params}</enqu:lockParameters>"
+            + "</enqu:content></enqu:lockobject>")
+
+
+def _key_fields(session: AdtSession, table: str) -> list[str]:
+    from . import query
+    name = table.strip().upper()
+    if not query._TABLE.fullmatch(name):
+        raise ValueError(f"invalid table name: {table!r}")
+    rows = query.run_query(
+        session, f"SELECT fieldname FROM dd03l WHERE tabname = '{name}' "
+                 "AND keyflag = 'X' AND as4local = 'A' ORDER BY position",
+        query.MAX_ROWS)["rows"]
+    keys = [r[0] for r in rows if not r[0].startswith(".")]
+    if not keys:
+        raise ValueError(f"table {name} does not exist, is not active or has "
+                         f"no key fields")
+    return keys
+
+
 def _domain_problem(session: AdtSession, domain: str) -> str | None:
     """Error text if the domain a data element refers to cannot be used."""
     label = f"domain {domain.strip().upper()}"
@@ -192,15 +296,22 @@ def _save(session: AdtSession, code: str, name: str, description: str,
         if not existing and not target:
             return (f"Error: {label} does not exist. The package parameter is "
                     f"required to create it")
-        gate = check_write(session.system, target, name, transport,
-                           enforce_transport=True)
+        gate = check_write(session.system, target, gate_name(code, name),
+                           transport, enforce_transport=True)
         if gate:
             return gate
         body = build(target, session.system.language, master)
         problem = precheck() if precheck else None
         if problem:
             return f"{problem}. Nothing was written"
-        if not existing:
+        if not existing and code == "ENQU":
+            # SAP refuses an empty lock object shell ("Primary table name
+            # must not be empty", measured on 758): create with the full body.
+            session.post(f"{uri.ADT}/{k.collection}", body=body,
+                         content_type=k.content_type, accept=k.content_type,
+                         params={"corrNr": transport} if transport else None,
+                         action=f"creating {label}")
+        elif not existing:
             crud.create(session, code, name, target, description, transport)
     except ValueError as e:
         return f"Error: {e}. Nothing was written"
@@ -276,3 +387,36 @@ def write_data_element(session: AdtSession, name: str, description: str,
                      decimals, labels, lang, master),
                  precheck=(lambda: _domain_problem(session, domain))
                  if domain else None)
+
+
+def write_table_type(session: AdtSession, name: str, description: str,
+                     row_type: str | None = None,
+                     data_type: str | None = None, length: int | None = None,
+                     decimals: int = 0, access: str = "standard",
+                     key_fields: list | None = None, unique: bool = False,
+                     package: str | None = None,
+                     transport: str | None = None) -> str:
+    """Create or update a table type, then activate it."""
+    return _save(session, "TTYP", name, description, package, transport,
+                 lambda pkg, lang, master: table_type_xml(
+                     name, description, pkg, row_type, data_type, length,
+                     decimals, access, key_fields, unique, lang, master))
+
+
+def write_lock_object(session: AdtSession, name: str, description: str,
+                      table: str, parameters: list | None = None,
+                      lock_mode: str = "E", allow_rfc: bool = False,
+                      package: str | None = None,
+                      transport: str | None = None) -> str:
+    """Create or update a lock object on one table, then activate it.
+
+    Activation generates ENQUEUE_<name> and DEQUEUE_<name>."""
+    out = _save(session, "ENQU", name, description, package, transport,
+                 lambda pkg, lang, master: lock_object_xml(
+                     name, description, pkg, table,
+                     _key_fields(session, table), parameters, lock_mode,
+                     allow_rfc, lang, master))
+    if out.startswith("OK"):
+        n = name.strip().upper()
+        out += f"\n  Lock modules: ENQUEUE_{n}, DEQUEUE_{n}"
+    return out

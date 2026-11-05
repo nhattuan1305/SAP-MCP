@@ -16,21 +16,19 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     @tool("RunQuery")
     def run_query(system: str, sql: str,
                   max_rows: int = query.DEFAULT_ROWS) -> str:
-        """Run an Open SQL SELECT statement and return the result table.
+        """Run a read-only Open SQL SELECT and return the result rows (max 500).
 
-        SELECT (or WITH) only. SAP itself rejects any write statement at this
-        endpoint, so there is no way to modify data from here.
+        Use for joins, aggregates (COUNT, SUM, GROUP BY) or any query beyond
+        one table. Prefer GetTableContents for plain rows of one table; call
+        GetTableStructure first when unsure of column names.
 
-        Use SAP Open SQL syntax, not the database's native SQL. Example:
+        SELECT (or WITH) only; SAP rejects any write statement here. Use ABAP
+        Open SQL syntax, not native SQL, e.g.
         SELECT bukrs, butxt FROM t001 WHERE land1 = 'DE'
-
-        If unsure of column names, call GetTableStructure first. SAP rejects:
-        literals containing line breaks, and a column/alias appearing twice in
-        the SELECT list. Maximum 500 rows; to count, use COUNT( * ) / GROUP BY.
-        Data is client-dependent: system 'DEV:200' reads client 200 of DEV.
-        Amounts (CURR) are converted to the currency's real decimal places
-        when the SELECT includes the matching currency column (e.g. WSL
-        together with RWCUR); otherwise the result carries a note.
+        Rejected by SAP: literals containing line breaks, a column/alias twice
+        in the SELECT list. Data is client-dependent: system 'DEV:200' reads
+        client 200. CURR amounts get the currency's real decimals when the
+        matching currency column is selected too (e.g. WSL with RWCUR).
         """
         return _hinted(call(ctx, system, lambda s: fmt.table_data(
             query.display_amounts(s, query.run_query(s, sql, max_rows)),
@@ -38,10 +36,12 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("GetTableStructure")
     def get_table_structure(system: str, table: str) -> str:
-        """Columns of a DDIC table/structure/view or CDS view/entity: key, type,
-        length, data element, check table, description (English preferred).
-        Shows whether the table is client-dependent. Call it before RunQuery
-        so you don't have to guess column names.
+        """Column list of a DDIC table, structure, view or CDS view/entity: key, type, length, data element, check table, description; plus whether its data is client-dependent.
+
+        Use before RunQuery/GetTableContents to get exact column names, or
+        when the user asks which fields a table has. Prefer
+        GetSource(object_type="DDLS") for a CDS view's full definition,
+        GetTableContents for the data itself.
         """
         return call(ctx, system, lambda s: fmt.table_structure(
             ddic.table_structure(s, table), system))
@@ -49,13 +49,17 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     @tool("FindExitRegistrations")
     def find_exit_registrations(system: str, name: str,
                                 max_rows: int = query.DEFAULT_ROWS) -> str:
-        """Where a name is registered as a BTE / BAdI / customer exit.
+        """Find where a name is registered as a BTE (business transaction event), classic BAdI, enhancement or customer exit (SMOD/CMOD), in both directions.
 
-        Where-used (FindReferences) does NOT see these dynamic calls. name can
-        be a function module, class, BTE event/process, BAdI definition or
-        implementation, or enhancement. The tool queries both directions in
-        TBE31/32/34, TPS31/32/34, SXC_EXIT, SXC_CLASS, ENHOBJ, MODSAP, MODACT.
-        Accepts '*' as a wildcard, e.g. 'Z_FI_*'.
+        Use when code runs but FindReferences shows no caller, or the user
+        asks which BTE/BAdI/exit calls a function module or class, or what is
+        attached to an event. Prefer GetTypeHierarchy for implementations of
+        a kernel BAdI interface, FindReferences for static callers.
+
+        name: function module, class, BTE event/process, BAdI definition or
+        implementation, enhancement; '*' wildcard allowed, e.g. 'Z_FI_*'.
+        Searches TBE31/32/34, TPS31/32/34, SXC_EXIT, SXC_CLASS, ENHOBJ,
+        MODSAP, MODACT. Results are client-specific.
         """
         return call(ctx, system, lambda s: fmt.registrations(
             exits.registrations(s, name, max_rows), name))
@@ -64,10 +68,13 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     def get_table_contents(system: str, table: str,
                            max_rows: int = query.DEFAULT_ROWS,
                            where: str = "", columns: str = "") -> str:
-        """Contents of a table, without writing SQL yourself.
+        """Read rows of one table or view without writing SQL; returns a result table (max 500 rows).
 
-        where takes an Open SQL condition without the WHERE keyword, e.g.
-        "land1 = 'DE'". columns is a comma-separated list, default *.
+        Use to look at data in a single table, e.g. "show T001 for country
+        DE". Prefer RunQuery for joins, aggregates or counting.
+        where: Open SQL condition without the WHERE keyword, e.g.
+        "land1 = 'DE'". columns: comma-separated list, default *.
+        Data is client-dependent: system 'DEV:200' reads client 200.
         """
         return _hinted(call(ctx, system, lambda s: fmt.table_data(
             query.display_amounts(
@@ -78,14 +85,13 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     def find_definition(system: str, object_type: str, name: str,
                         symbol: str = "", line: int = 0, column: int = 0,
                         occurrence: int = 1) -> str:
-        """What the symbol at a position in the source is, and where it is defined.
+        """Resolve a symbol in an object's source (variable, type, class, method, function module); returns its kind, name, declared type, short description and components (go to definition, F3).
 
-        The simplest way is to pass `symbol`: the server finds its
-        `occurrence`-th appearance in the source (skipping comment lines) and
-        resolves it there. Or pass line/column directly if you know them.
-
-        Returns the kind, name, short description and list of components.
-        Use GetSource to read the body.
+        Use when the user asks what something in the code is, what type a
+        variable has, or which methods a referenced class offers. Pass
+        `symbol` (its `occurrence`-th appearance outside comments is used) or
+        line/column. Prefer GetSource to read the body, FindReferences for
+        where-used.
         """
         return call(ctx, system, lambda s: fmt.definition(
             navigate.find_definition(s, object_type, name, symbol, line,
@@ -94,18 +100,15 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     @tool("FindReferences")
     def find_references(system: str, object_type: str, name: str,
                         max_results: int = 100, snippets: bool = True) -> str:
-        """Where this object is used (where-used list).
+        """Where-used list of an object (class, interface, program, function module, table, data element, ...): total count, places with the most usages, and the code line at each usage.
 
-        SAP also returns grouping nodes (package, function group) to build a
-        tree; only entries that carry usage information count as real usages.
-        Shows up to max_results usages, plus the total count and the places
-        with the most usages. snippets=True also prints the code line at each
-        usage (line number: code), which is usually enough to avoid calling
-        GetSource on each object.
-
-        Only static calls are found. If nothing calls it but the code still
-        runs (BTE, BAdI, customer exit, CALL FUNCTION (variable)), use
-        FindExitRegistrations.
+        Use when the user asks who calls or uses something, what breaks if it
+        changes, or whether it is still needed. Only static usages are found:
+        if nothing calls it but it still runs (BTE, BAdI, customer exit,
+        CALL FUNCTION with a variable), use FindExitRegistrations. Prefer
+        GrepObjects/GrepPackages to search arbitrary text.
+        max_results caps the usages shown; snippets=False skips the code
+        lines (they usually make GetSource on each caller unnecessary).
         """
         def run(s):
             result = navigate.find_references(s, object_type, name)

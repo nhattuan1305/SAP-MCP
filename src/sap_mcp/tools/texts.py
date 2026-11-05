@@ -9,12 +9,14 @@ def register(mcp, ctx: ToolContext, tool) -> None:
                             symbols: dict[str, str] | None = None,
                             object_type: str = "PROG",
                             transport: str | None = None) -> str:
-        """Read or set selection texts and text symbols (SE38 > Goto > Text elements).
+        """Read or change the text elements of a program, class or function group: selection texts and text symbols (TEXT-001), as in SE38 > Goto > Text elements.
 
-        Without selections and symbols: returns the current texts, read-only.
-        With them: only the given keys change, all others stay as they are;
-        then the text elements are activated and the new state is returned.
-        Texts are written in the logon language of `system`.
+        Use when selection-screen labels or TEXT-xxx symbols are missing or
+        wrong. Prefer WriteMessageClass for MESSAGE texts (SE91).
+        Without selections and symbols: read-only, returns the current texts.
+        With them: only the given keys change, then the text elements are
+        activated and the new state is returned. Texts use the logon language
+        of `system` (e.g. 'DEV:EN').
 
         selections: parameter/select-option name -> text (max 30 chars), e.g.
           {"S_WERKS": "Plant", "S_MATNR": "Material"}. Only names that exist
@@ -36,12 +38,14 @@ def register(mcp, ctx: ToolContext, tool) -> None:
                             description: str = "",
                             package: str | None = None,
                             transport: str | None = None) -> str:
-        """Read a message class (SE91), or add and update its messages.
+        """Read a message class (SE91), or add and update its messages; creates the class if missing.
 
-        Without messages: returns the class and its messages, read-only.
-        With messages: existing numbers are updated, new ones are added, none
-        are deleted. If the class does not exist it is created first; package
-        is then required, and description defaults to the class name.
+        Use for texts shown by MESSAGE e001(zdemo) and similar. Prefer
+        WriteTextElements for selection texts and TEXT-xxx symbols.
+        Without messages: read-only, returns the class and its messages.
+        With messages: given numbers are updated or added, none are deleted.
+        For a new class package is required; description defaults to the
+        class name.
 
         messages: 3-digit number -> text (max 73 chars), placeholders & or
           &1..&4, e.g. {"001": "No stock found", "002": "Plant &1 not allowed"}.

@@ -1,5 +1,6 @@
-from ..adt import crud, deletion, devtools, edit, source as source_mod, uri
-from ..config.safety import check_write
+from ..adt import (crud, deletion, devtools, edit, servicebinding,
+                   source as source_mod, uri)
+from ..config.safety import check_write, gate_name
 from . import format as fmt
 from ._registry import ToolContext, call, require_delete, require_write
 
@@ -12,11 +13,17 @@ def register(mcp, ctx: ToolContext, tool) -> None:
                      parent: str | None = None,
                      include: str | None = None,
                      description: str | None = None) -> str:
-        """Write source, creating the object if it does not exist, then activate it.
+        """Create an object or replace its ENTIRE source, then activate it.
 
-        package is required when the object does not exist yet; description
-        is used only then (default "<TYPE> <NAME>"). transport is required
-        when the package is not local ($TMP). If there are syntax errors,
+        Use to create a program, class, interface, include, function module,
+        CDS view, ... with its code, or to rewrite a whole object. Prefer
+        EditSource to change a few lines of an existing object, CloneObject to
+        copy one, ImportFromFile to upload from disk.
+
+        source must be the complete source. package is required for a new
+        object; description is used only then (default "<TYPE> <NAME>").
+        transport is required when the package is not local ($...).
+        include (CLAS only) writes one class include. On syntax errors
         NOTHING is written; a new object that fails to write or activate is
         deleted again.
         """
@@ -29,10 +36,12 @@ def register(mcp, ctx: ToolContext, tool) -> None:
                     new: str, transport: str | None = None,
                     activate: bool = True, parent: str | None = None,
                     include: str | None = None) -> str:
-        """Replace the exact text `old` with `new` in the source, then activate.
+        """Replace one exact text snippet in an existing object's source, then activate it.
 
-        `old` must occur exactly ONCE; otherwise add surrounding context.
-        If there are syntax errors, NOTHING is written.
+        Use to fix, add or remove a few lines without resending the whole
+        source. `old` must occur exactly ONCE (add surrounding lines to make
+        it unique). On syntax errors NOTHING is written. Prefer WriteSource to
+        create an object or rewrite most of it.
         """
         return call(ctx, system, lambda s: edit.edit_source(
             s, object_type, name, old, new, transport, activate, parent,
@@ -41,7 +50,12 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     @tool("Activate")
     def activate(system: str, object_type: str, name: str,
                  parent: str | None = None) -> str:
-        """Activate an inactive object."""
+        """Activate one inactive object; returns OK or the activation errors.
+
+        Use after a write with activate=False, after UpdateSource or
+        CreateObject, or for an entry from GetInactiveObjects. WriteSource and
+        EditSource already activate. Prefer ActivatePackage for many objects
+        in one package."""
         def run(session):
             blocked = require_write(session.system)
             if blocked:
@@ -58,12 +72,13 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     @tool("ActivatePackage")
     def activate_package(system: str, package: str,
                          preview: bool = False) -> str:
-        """Mass-activate all inactive objects in a package.
+        """Mass-activate all inactive objects of the logged-on user in one package.
 
-        Only picks up inactive objects of the logged-on user. preview=True only
-        lists the objects that would be activated, without activating
-        anything. For shared packages such as $TMP, preview first to avoid
-        activating objects that are still work in progress.
+        Use after writing several related objects inactive. preview=True only
+        lists what would be activated; preview first in a shared package such
+        as $TMP so unrelated work in progress is not activated. Prefer
+        Activate for one object, GetInactiveObjects for pending objects across
+        all packages.
         """
         def run(session):
             if preview:
@@ -84,11 +99,13 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     def create_package(system: str, name: str, description: str,
                        parent: str = "$TMP",
                        transport: str | None = None) -> str:
-        """Create a new package under `parent`. Local packages start with '$'.
+        """Create a new ABAP package (development class) under `parent` (default $TMP), or a root package with parent="".
 
-        parent="" creates a root package with no parent package (like
-        ZPK_TEST). `name` and `parent` (if given) must be in write_packages;
-        otherwise, once created, nothing can be written to that package.
+        Use when the user asks for a new package or sub-package. Names
+        starting with '$' are local (no transport). `name` and `parent` must
+        match the system's write_packages, otherwise nothing can be written to
+        the new package. transport is required for a non-local package.
+        Prefer GetPackage to inspect an existing package.
         """
         def run(session):
             gate = check_write(session.system, name, name, transport,
@@ -106,19 +123,22 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("GetInactiveObjects")
     def get_inactive_objects(system: str) -> str:
-        """List the current user's inactive objects."""
+        """List all inactive objects of the logged-on user on the system, across packages.
+
+        Use to find what is still waiting for activation after a failed or
+        partial write. Activate them with Activate or ActivatePackage."""
         return call(ctx, system, lambda s: fmt.objects(
             devtools.inactive_objects(s)))
 
     @tool("LockObject")
     def lock_object(system: str, object_type: str, name: str,
                     parent: str | None = None) -> str:
-        """Acquire a modification lock and return the lock handle.
+        """Lock an object for editing and return the lock handle (manual flow LockObject -> UpdateSource -> UnlockObject).
 
-        Same rules as writing: only customer objects in write_packages.
-        The lock only lives in this system's session; remember to call
-        UnlockObject when done, otherwise the object stays locked even for
-        real users in SE80.
+        Rarely needed: WriteSource and EditSource lock and unlock by
+        themselves. Same rules as writing: customer objects in write_packages
+        only. The lock lives in this server's session; always call
+        UnlockObject, otherwise SE80 users stay locked out.
         """
         def run(session):
             package = source_mod.object_package(session, object_type, name,
@@ -135,11 +155,12 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     @tool("UnlockObject")
     def unlock_object(system: str, object_type: str, name: str,
                       lock_handle: str, parent: str | None = None) -> str:
-        """Release a lock acquired with LockObject.
+        """Release a lock taken with LockObject, then verify from a separate session that the object is unlocked.
 
-        SAP does not check lock_handle: it releases this session's lock on the
-        object whatever handle is given. The result is verified by trying to
-        lock the object from a separate session.
+        Use after UpdateSource, or when a LockObject call was not followed by
+        a write. SAP ignores the lock_handle value and releases this session's
+        lock on the object. If it is still locked by someone else, the result
+        points to SM12.
         """
         def run(session):
             label = f"{uri.kind(object_type).code} {name.upper()}"
@@ -156,29 +177,53 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     def create_object(system: str, object_type: str, name: str, package: str,
                       description: str = "", transport: str | None = None,
                       service_definition: str | None = None,
-                      parent: str | None = None) -> str:
-        """Create a new object shell (no source yet). Use WriteSource to create it with source."""
+                      parent: str | None = None,
+                      binding_version: str = "V2") -> str:
+        """Create an empty object shell (no source) in a package.
+
+        Use only when the object must exist before its source is written, or
+        the type needs extra creation data (service binding SRVB with
+        service_definition and binding_version V2 or V4). Prefer WriteSource,
+        which creates the object and writes its source in one call.
+        transport is required for a non-local package; parent = function
+        group of a FUNC."""
         def run(session):
             gate = check_write(session.system, package, name, transport,
                                enforce_transport=True)
             if gate:
                 return gate
             crud.create(session, object_type, name, package, description,
-                        transport, service_definition, parent=parent)
+                        transport, service_definition, binding_version,
+                        parent=parent)
             return (f"OK: created {uri.kind(object_type).code} "
                     f"{name.upper()} in {package.upper()}")
 
         return call(ctx, system, run)
+
+    @tool("PublishServiceBinding")
+    def publish_service_binding(system: str, name: str,
+                                unpublish: bool = False) -> str:
+        """Publish (or unpublish) the local OData V2/V4 service endpoint of a service binding and return its service URL.
+
+        Use after creating and activating a RAP service binding, when the user
+        asks to publish a service or the Fiori preview says the service is
+        not published. The binding and its service definition must be
+        active. unpublish=True removes the endpoint again. Needs allow_write
+        and the binding's package in write_packages; no transport is
+        written."""
+        return call(ctx, system, lambda s: servicebinding.publish(
+            s, name, unpublish))
 
     @tool("UpdateSource", expert=True)
     def update_source(system: str, object_type: str, name: str, source: str,
                       lock_handle: str, transport: str | None = None,
                       parent: str | None = None,
                       include: str | None = None) -> str:
-        """PUT raw source using a self-managed lock handle (from LockObject). Does not activate.
+        """Write raw source using a lock handle from LockObject; does NOT activate and does not syntax-check.
 
-        Use WriteSource for the normal flow; this tool is only for manually
-        controlling the lock -> write -> unlock sequence.
+        Expert flow only: LockObject -> UpdateSource -> UnlockObject ->
+        Activate. source must be the complete source. Prefer WriteSource or
+        EditSource, which handle locking, syntax check and activation.
         """
         def run(session):
             package = source_mod.object_package(session, object_type, name,
@@ -198,16 +243,18 @@ def register(mcp, ctx: ToolContext, tool) -> None:
     def delete_object(system: str, object_type: str, name: str,
                       transport: str | None = None,
                       parent: str | None = None) -> str:
-        """Delete an object after SAP's own deletion check agrees. This cannot be undone.
+        """Permanently delete a customer object after SAP's own deletion check agrees, and verify it is gone. Cannot be undone.
 
-        Needs allow_write AND allow_delete on the system. Only customer
-        objects (Z*, Y*, own namespace) in write_packages can be deleted;
-        transport is required when the package is not local ($TMP). SAP
-        refuses objects still used by DDIC objects, packages that are not
-        empty and modified standard objects; its reasons are returned and
-        nothing is deleted. Supported types: PROG, INCL, CLAS, INTF, FUGR
-        (with its modules), FUNC (parent = function group, optional), TABL,
-        STRU, DTEL, DOMA, MSAG, DDLS, DDLX, SRVD, DEVC (gated on its own name).
+        Use only when the user explicitly asks to delete a named object; run
+        FindReferences first to see who still uses it. SAP refuses objects
+        still used by DDIC objects, non-empty packages and modified standard
+        objects; its reasons are returned and nothing is deleted.
+        Types: PROG, INCL, CLAS, INTF, FUGR (with its modules), FUNC (parent =
+        function group, optional), TABL, STRU, DTEL, DOMA, TTYP, ENQU (EZ*/EY*),
+        MSAG, DDLS, DDLX, DCLS, BDEF, SRVD, SRVB (unpublish it first), DEVC
+        (gated on its own name). Only customer objects (Z*, Y*, own
+        namespace) in write_packages; transport is required for a non-local
+        package. Needs allow_write AND allow_delete.
         """
         def run(session):
             code = uri.kind(object_type).code
@@ -222,7 +269,8 @@ def register(mcp, ctx: ToolContext, tool) -> None:
                 if not found:
                     return (f"Error: {code} {name.upper()} not found. "
                             f"Nothing was deleted")
-            gate = (check_write(session.system, package, name, transport,
+            gate = (check_write(session.system, package,
+                                gate_name(code, name), transport,
                                 enforce_transport=True)
                     or require_delete(session.system))
             if gate:

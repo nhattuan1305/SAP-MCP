@@ -57,7 +57,11 @@ KINDS: dict[str, ObjectKind] = {
     "SRVD": _k("SRVD", "SRVD/SRV", "ddic/srvd/sources",
                content_type="application/vnd.sap.adt.ddic.srvd.v1+xml"),
     "SRVB": _k("SRVB", "SRVB/SVB", "businessservices/bindings",
-               source=False),
+               source=False, content_type=(
+                   "application/vnd.sap.adt.businessservices."
+                   "servicebinding.v2+xml")),
+    "DCLS": _k("DCLS", "DCLS/DL", "acm/dcl/sources",
+               content_type="application/vnd.sap.adt.dclSource+xml"),
     "DEVC": _k("DEVC", "DEVC/K", "packages", source=False),
     # creatable=True trên TABL/DTEL/DOMA là CÓ CHỦ ĐÍCH: Task 10's crud.py
     # tạo được shell rỗng cho các type này. Cái P1 KHÔNG hỗ trợ là ghi
@@ -78,6 +82,15 @@ KINDS: dict[str, ObjectKind] = {
                content_type="application/vnd.sap.adt.dataelements.v2+xml"),
     "DOMA": _k("DOMA", "DOMA/DD", "ddic/domains", source=False,
                content_type="application/vnd.sap.adt.domains.v2+xml"),
+    "TTYP": _k("TTYP", "TTYP/DA", "ddic/tabletypes", source=False,
+               content_type="application/vnd.sap.adt.tabletype.v1+xml"),
+    # Form-based on 758: the collection is called "sources" but has no
+    # source/main (404), the whole object is one XML document. Not
+    # creatable as an empty shell: SAP needs the primary table on create,
+    # so only WriteLockObject creates it.
+    "ENQU": _k("ENQU", "ENQU/DL", "ddic/lockobjects/sources", source=False,
+               content_type="application/vnd.sap.adt.lockobjects.v1+xml",
+               creatable=False),
     # Source-code enhancement (hook implementation) only; BAdI
     # implementations live under .../enhoxhb/ and have no source.
     "ENHO": _k("ENHO", "ENHO/XHH", "enhancements/enhoxhh", creatable=False),

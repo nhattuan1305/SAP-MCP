@@ -271,3 +271,104 @@ def test_existing_object_activation_failure_explains_inactive_version():
     assert out.startswith("Error: wrote DOMA ZDO_X but activation failed")
     assert "INACTIVE version" in out and "Version Management" in out
     assert "DELETE" not in fake.calls
+
+
+TTYP_NS = "{http://www.sap.com/dictionary/tabletype}"
+ENQU_NS = "{http://www.sap.com/adt/ddic/enqu}"
+
+
+def test_table_type_xml_sorted_unique_with_key_components():
+    root = ET.fromstring(ddicwrite.table_type_xml(
+        "ztt_x", "Rows", "$TMP", row_type="zdemo_table", access="sorted",
+        key_fields=["id", "bukrs"], unique=True))
+    assert root.find(f"{TTYP_NS}rowType/{TTYP_NS}typeKind").text == "dictionaryType"
+    assert root.find(f"{TTYP_NS}rowType/{TTYP_NS}typeName").text == "ZDEMO_TABLE"
+    assert root.find(f"{TTYP_NS}accessType").text == "sorted"
+    key = root.find(f"{TTYP_NS}primaryKey")
+    assert key.find(f"{TTYP_NS}definition").text == "keyComponents"
+    assert key.find(f"{TTYP_NS}kind").text == "unique"
+    assert [c.attrib[f"{TTYP_NS}name"] for c in
+            key.iter(f"{TTYP_NS}component")] == ["ID", "BUKRS"]
+
+
+def test_table_type_xml_predefined_row_and_standard_key():
+    root = ET.fromstring(ddicwrite.table_type_xml(
+        "ztt_x", "Rows", "$TMP", data_type="char", length=10))
+    assert root.find(f"{TTYP_NS}rowType/{TTYP_NS}typeKind").text == "predefinedAbapType"
+    built = root.find(f"{TTYP_NS}rowType/{TTYP_NS}builtInType")
+    assert built.find(f"{TTYP_NS}dataType").text == "CHAR"
+    assert built.find(f"{TTYP_NS}length").text == "000010"
+    key = root.find(f"{TTYP_NS}primaryKey")
+    assert key.find(f"{TTYP_NS}definition").text == "standard"
+    assert key.find(f"{TTYP_NS}kind").text == "nonUnique"
+
+
+def test_table_type_xml_hashed_is_always_unique():
+    root = ET.fromstring(ddicwrite.table_type_xml(
+        "ztt_x", "Rows", "$TMP", row_type="zdemo_table", access="hashed",
+        key_fields=["id"]))
+    assert root.find(f"{TTYP_NS}primaryKey/{TTYP_NS}kind").text == "unique"
+
+
+@pytest.mark.parametrize("kwargs, match", [
+    ({}, "row_type"),
+    ({"row_type": "ZS", "data_type": "CHAR"}, "row_type"),
+    ({"row_type": "ZS", "access": "list"}, "access"),
+    ({"row_type": "ZS", "unique": True}, "standard table"),
+])
+def test_table_type_xml_rejects_bad_input(kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        ddicwrite.table_type_xml("ztt_x", "Rows", "$TMP", **kwargs)
+
+
+def test_lock_object_xml_lists_every_key_and_marks_wanted():
+    root = ET.fromstring(ddicwrite.lock_object_xml(
+        "ezdemo", "Lock", "$TMP", "zdemo_table", ["CLIENT", "ID"],
+        parameters=["client"], lock_mode="x"))
+    content = root.find(f"{ENQU_NS}content")
+    assert content.find(f"{ENQU_NS}primaryTable/{ENQU_NS}tableName").text == "ZDEMO_TABLE"
+    assert content.find(f"{ENQU_NS}primaryTable/{ENQU_NS}lockMode").text == "X"
+    params = [(p.find(f"{ENQU_NS}fieldName").text,
+               p.find(f"{ENQU_NS}parameterWanted").text)
+              for p in content.iter(f"{ENQU_NS}lockParameter")]
+    assert params == [("CLIENT", "true"), ("ID", "false")]
+
+
+@pytest.mark.parametrize("kwargs, match", [
+    ({"name": "ZDEMO"}, "EZ or EY"),
+    ({"lock_mode": "Q"}, "lock_mode"),
+    ({"parameters": ["BUKRS"]}, "not key fields"),
+])
+def test_lock_object_xml_rejects_bad_input(kwargs, match):
+    args = {"name": "EZDEMO", "description": "Lock", "package": "$TMP",
+            "table": "ZDEMO_TABLE", "key_fields": ["CLIENT", "ID"]}
+    args.update(kwargs)
+    with pytest.raises(ValueError, match=match):
+        ddicwrite.lock_object_xml(**args)
+
+
+class EnquFake(Fake):
+    """Records the body of the create POST."""
+    def __call__(self, request):
+        if (request.method == "POST" and "_action" not in str(request.url.query)
+                and request.url.path.endswith("/lockobjects/sources")):
+            self.created = request.content
+        return super().__call__(request)
+
+
+def test_new_lock_object_is_created_with_the_full_body(monkeypatch):
+    monkeypatch.setattr(ddicwrite, "_key_fields", lambda s, t: ["CLIENT", "ID"])
+    fake = EnquFake(exists=False)
+    out = ddicwrite.write_lock_object(sess(fake), "ezdemo", "Lock",
+                                      "ZDEMO_TABLE", package="$TMP")
+    assert out.startswith("OK: created ENQU EZDEMO and activated it")
+    assert "ENQUEUE_EZDEMO, DEQUEUE_EZDEMO" in out
+    assert b"<enqu:tableName>ZDEMO_TABLE</enqu:tableName>" in fake.created
+
+
+def test_lock_object_gate_still_refuses_sap_names():
+    fake = EnquFake(exists=False)
+    out = ddicwrite.write_lock_object(sess(fake), "esflight", "Lock",
+                                      "SFLIGHT", package="$TMP")
+    assert "SAP standard namespace" in out
+    assert fake.calls == ["GET"]

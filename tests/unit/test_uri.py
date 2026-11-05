@@ -65,7 +65,7 @@ def test_types_without_source_have_empty_source_path():
 @pytest.mark.parametrize("code", [
     "PROG", "CLAS", "INTF", "INCL", "FUGR", "FUNC", "DDLS", "DDLX",
     "BDEF", "SRVD", "SRVB", "DEVC", "TABL", "STRU", "VIEW", "MSAG",
-    "TRAN", "DTEL", "DOMA",
+    "TRAN", "DTEL", "DOMA", "DCLS", "TTYP", "ENQU",
 ])
 def test_all_p1_types_present(code):
     assert uri.kind(code).code == code
@@ -103,7 +103,7 @@ def test_cds_alias_removed():
 
 
 def test_creatable_flags():
-    not_creatable = {"VIEW", "MSAG", "TRAN", "ENHO"}
+    not_creatable = {"VIEW", "MSAG", "TRAN", "ENHO", "ENQU"}
     for code, k in uri.KINDS.items():
         expected = code not in not_creatable
         assert k.creatable is expected, (code, k.creatable)

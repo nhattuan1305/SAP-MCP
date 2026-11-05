@@ -1,6 +1,6 @@
 # Tool
 
-Server có **85 tool**: 72 tool ở mode `focused` (mặc định), thêm 13 tool ở
+Server có **88 tool**: 75 tool ở mode `focused` (mặc định), thêm 13 tool ở
 mode `expert`. Cách dùng từng tool (khi nào dùng, tham số, bẫy) nằm trong skill
 của nó: `.claude/skills/sap-mcp-<tool>/SKILL.md`, tên tool đổi sang
 kebab-case (`GetSource` →
@@ -74,10 +74,13 @@ dùng cho `SAP_MCP_DISABLED_GROUPS`. Cột **Quyền**: công tắc trong
 | | `UnlockObject` | | | |
 | | `CreateObject` | expert | | write |
 | | `UpdateSource` | expert | | write |
+| | `PublishServiceBinding` | | | write |
 | DDIC và text | `WriteTextElements` | | | write |
 | | `WriteMessageClass` | | | write |
 | | `WriteDomain` | | | write |
 | | `WriteDataElement` | | | write |
+| | `WriteTableType` | | | write |
+| | `WriteLockObject` | | | write |
 | Transport request | `ListTransports` | | C | |
 | | `CreateTransport` | | C | write |
 | | `GetTransport` | expert | C | |

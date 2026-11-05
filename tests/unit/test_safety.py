@@ -119,3 +119,10 @@ def test_debug_disabled_message_names_the_flag():
     msg = debug_disabled_message(s)
     assert msg.startswith("Error:")
     assert "allow_debug" in msg and "DEV" in msg
+
+
+def test_gate_name_maps_customer_lock_objects_only():
+    from sap_mcp.config.safety import gate_name
+    assert gate_name("ENQU", "EZDEMO") == "ZDEMO"
+    assert gate_name("ENQU", "ESFLIGHT") == "SFLIGHT"
+    assert gate_name("PROG", "EZDEMO") == "EZDEMO"

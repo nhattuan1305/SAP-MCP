@@ -90,7 +90,11 @@ def connection_info(ctx: ToolContext) -> str:
 def register(mcp, ctx: ToolContext, tool) -> None:
     @tool("ListSystems")
     def list_systems() -> str:
-        """List the configured SAP systems (name, URL, client, write status)."""
+        """List the SAP systems configured in this server: name, URL, client, logon language, write on/off.
+
+        Use first to learn the valid values of the `system` parameter of every
+        other tool. Makes no network call. Prefer GetConnectionInfo to test
+        whether the systems are reachable."""
         try:
             return fmt.systems(ctx.registry.list())
         except Exception as e:  # noqa: BLE001
@@ -98,7 +102,11 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("GetConnectionInfo")
     def get_connection_info() -> str:
-        """Test the connection to every system: user, release, missing ADT features."""
+        """Test the connection to every configured SAP system; returns per system: connected or the error, logged-on user, ABAP release, missing ADT features.
+
+        Use when tools fail with connection, logon or certificate errors, or
+        the user asks whether SAP is reachable. Prefer ListSystems for the
+        configuration only, GetSystemInfo for the details of one system."""
         try:
             return connection_info(ctx)
         except Exception as e:  # noqa: BLE001
@@ -106,5 +114,8 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("GetSystemInfo")
     def get_system_info(system: str) -> str:
-        """SAP system information: SID, ABAP release, kernel, database, host, OS."""
+        """Technical details of one SAP system: SID, ABAP release, kernel, database, DB host, application host, OS.
+
+        Use when the user asks which release, version or database a system
+        runs. Prefer GetConnectionInfo to check connectivity."""
         return system_info(ctx, system)

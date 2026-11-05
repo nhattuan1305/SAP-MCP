@@ -9,14 +9,23 @@ GROUP = "C"
 def register(mcp, ctx: ToolContext, tool) -> None:
     @tool("ListTransports", group=GROUP)
     def list_transports(system: str) -> str:
-        """List the user's open transport requests. Use it to get a TR number for write tools."""
+        """List the open transport requests of the logged-on user: number, type, status, description, owner, target.
+
+        Use to pick a transport number for write tools on a non-local
+        package. Prefer GetTransport for the objects inside one request,
+        GetObjectInfo for the requests that contain a given object,
+        CreateTransport when no open request fits."""
         return call(ctx, system,
                     lambda s: fmt.transports(cts_mod.list_transports(s)),
                     feature="cts")
 
     @tool("GetTransport", group=GROUP, expert=True)
     def get_transport(system: str, number: str) -> str:
-        """Details of one transport request, including the objects it contains."""
+        """Details of one transport request by number: type, status, description, owner, target and the objects it contains.
+
+        Use when the user asks what is in a transport or whether it is empty.
+        Prefer GetObjectInfo to find which transports contain a given
+        object."""
         return call(ctx, system,
                     lambda s: fmt.transport_detail(
                         cts_mod.get_transport(s, number)),
@@ -24,10 +33,12 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("CreateTransport", group=GROUP)
     def create_transport(system: str, description: str) -> str:
-        """Create a new workbench transport request owned by the logged-on user and return its TR number.
+        """Create a new workbench transport request owned by the logged-on user; returns its number.
 
-        Call ListTransports first and reuse an open request when one fits.
-        Refused on systems whose write_packages only allow local ($...) packages.
+        Use when a write to a non-local package needs a transport and
+        ListTransports shows no open request that fits; reuse one when
+        possible. description becomes the request's short text. Refused on
+        systems whose write_packages only allow local ($...) packages.
         """
         def run(session):
             blocked = require_write(session.system)
@@ -48,7 +59,10 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("ReleaseTransport", group=GROUP, expert=True)
     def release_transport(system: str, number: str) -> str:
-        """Release a transport request. This cannot be undone."""
+        """Release a transport request for export to follow-on systems. Cannot be undone; the request can no longer be changed.
+
+        Use only when the user explicitly asks to release a named request.
+        Check its contents with GetTransport first."""
         def run(session):
             blocked = require_write(session.system)
             if blocked:
@@ -60,9 +74,11 @@ def register(mcp, ctx: ToolContext, tool) -> None:
 
     @tool("DeleteTransport", group=GROUP, expert=True)
     def delete_transport(system: str, number: str) -> str:
-        """Delete a transport request that is still modifiable.
+        """Delete a transport request that is still modifiable. Cannot be undone.
 
-        Needs allow_write AND allow_delete on the system."""
+        Use only when the user explicitly asks to delete a named request,
+        e.g. one created by mistake or left empty; check it with GetTransport
+        first. Needs allow_write AND allow_delete."""
         def run(session):
             blocked = require_delete(session.system)
             if blocked:
