@@ -1,5 +1,6 @@
 # src/sap_mcp/server.py
 """Lắp ráp FastMCP: đăng ký tool theo mode/group + REST route cho web admin."""
+import hashlib
 import os
 
 import anyio
@@ -17,6 +18,8 @@ from .transport.debug_pool import DebugSessionPool
 from .transport.pool import SessionPool
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
+# Each plugin version is installed in its own folder, so the folder identifies the code.
+CODE_ID = hashlib.sha1(os.path.abspath(os.path.dirname(__file__)).encode()).hexdigest()[:12]
 
 # Mọi module tool phải có mặt ở đây, nếu không tool của nó không được đăng ký.
 # `debug` đứng ngoài vì register() của nó cần DebugSessionPool và trả về
@@ -86,7 +89,10 @@ def build_server(registry: SystemRegistry, pool: SessionPool,
         if not os.path.exists(path):
             return PlainTextResponse("web/index.html is missing", status_code=500)
         with open(path, encoding="utf-8") as f:
-            return HTMLResponse(f.read())
+            # Lets `python -m sap_mcp.admin` tell an admin left over from an
+            # older plugin version apart from one running this code.
+            return HTMLResponse(f.read(), headers={
+                "X-SAP-MCP-Code": CODE_ID, "X-SAP-MCP-PID": str(os.getpid())})
 
     @mcp.custom_route("/api/systems", methods=["GET"])
     async def api_list(request: Request):

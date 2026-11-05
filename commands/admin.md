@@ -42,6 +42,10 @@ UV run --no-project --with-editable "${CLAUDE_PLUGIN_ROOT}" python -m sap_mcp.ad
 
 It opens http://127.0.0.1:8767 in the browser by itself. If it prints
 `ADMIN ALREADY RUNNING`, an admin was already up: it is reused and opened again.
+If it prints `OLD ADMIN RUNNING ... (PID n)`, an admin from an older plugin version is
+still up and would show the old page. Ask the user (AskUserQuestion) whether to stop it.
+On yes run `taskkill /PID n /F` (Windows) or `kill n` (macOS/Linux), then run step 3 again.
+On no: stop and tell the user to stop that process themselves.
 Port 8767, not 8766: 8766 is used by `run.bat` and by the adt-mcp admin.
 
 ## 4. Tell the user
