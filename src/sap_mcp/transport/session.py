@@ -7,6 +7,7 @@ import httpx
 
 from ..config.registry import System
 from .errors import AdtError, raise_for
+from .saprouter import router_transport
 
 DISCOVERY = "/sap/bc/adt/discovery"
 
@@ -51,6 +52,8 @@ class AdtSession:
                  transport: httpx.BaseTransport | None = None):
         self.system = system
         self.base = base_url(system.url)
+        if transport is None and system.saprouter:
+            transport = router_transport(system.saprouter, verify_option(system))
         self._client = httpx.Client(
             base_url=self.base,
             auth=httpx.BasicAuth(system.username, system.password),

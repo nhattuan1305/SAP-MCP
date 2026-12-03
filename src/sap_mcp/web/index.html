@@ -362,6 +362,11 @@ fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
           <span class="help" id="e-url-help">IP hoặc host. Port khác 44300 thì ghi thêm, vd 10.0.0.5:44301.</span>
           <span class="ferr" id="e-url-err" hidden></span>
         </div>
+        <div class="field">
+          <label for="e-saprouter">SAProuter String</label>
+          <input class="input mono" id="e-saprouter" placeholder="/H/192.0.2.10/S/3299" autocomplete="off" spellcheck="false" aria-describedby="e-saprouter-help">
+          <span class="help" id="e-saprouter-help">Chép từ SAP Logon nếu hệ chỉ vào được qua SAProuter. Application Server vẫn là IP nội bộ, port HTTPS (443NN).</span>
+        </div>
         <div class="grid2">
           <div class="field">
             <label for="e-client">Client</label>
@@ -505,6 +510,11 @@ fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
           <label for="a-language">Language</label>
           <input class="input mono" id="a-language" placeholder="EN" autocomplete="off" maxlength="2" style="text-transform:uppercase">
         </div>
+      </div>
+      <div class="field">
+        <label for="a-saprouter">SAProuter String</label>
+        <input class="input mono" id="a-saprouter" placeholder="/H/192.0.2.10/S/3299" autocomplete="off" spellcheck="false" aria-describedby="a-saprouter-help">
+        <span class="help" id="a-saprouter-help">Chép từ SAP Logon nếu hệ chỉ vào được qua SAProuter. Application Server vẫn là IP nội bộ, port HTTPS (443NN).</span>
       </div>
       <div class="grid2">
         <div class="field">
@@ -952,6 +962,7 @@ function openEdit(name) {
   editing = name;
   $('#eName').textContent = s.name;
   $('#e-url').value = serverOf(s.url);
+  $('#e-saprouter').value = s.saprouter || '';
   $('#e-client').value = s.client || '';
   $('#e-language').value = s.language || '';
   $('#e-username').value = s.username || '';
@@ -1000,6 +1011,7 @@ $('#editForm').addEventListener('submit', async e => {
     language: ($('#e-language').value.trim() || 'EN').toUpperCase(),
     username: $('#e-username').value.trim().toUpperCase(),
     password: $('#e-password').value,           // '' = keep existing
+    saprouter: $('#e-saprouter').value.trim(),
     timeout: parseInt(t, 10),
     verify_ssl: $('#e-verify-ssl').checked,
     allow_write: $('#e-allow-write').checked,
@@ -1055,6 +1067,7 @@ $('#addForm').addEventListener('submit', async e => {
     language: ($('#a-language').value.trim() || 'EN').toUpperCase(),
     username: $('#a-username').value.trim().toUpperCase(),
     password: $('#a-password').value,
+    saprouter: $('#a-saprouter').value.trim(),
     verify_ssl: $('#a-verify-ssl').checked,
   };
   $('#addErr').hidden = true;

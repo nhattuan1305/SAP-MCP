@@ -7,6 +7,8 @@ import threading
 from dataclasses import MISSING, dataclass, field, fields
 from urllib.parse import urlsplit
 
+from ..transport.saprouter import parse_route
+
 log = logging.getLogger(__name__)
 
 # HTTPS port of SAP instance 00 (443<NN>); used when only a host is given.
@@ -40,6 +42,8 @@ class System:
     password: str = field(default="", repr=False)
     verify_ssl: bool = True
     ca_bundle: str | None = None
+    # Route string như SAP Logon, vd /H/192.0.2.10/S/3299; url vẫn là IP nội bộ.
+    saprouter: str = ""
     timeout: float = 30.0
     allow_write: bool = False
     write_packages: list[str] | None = None
@@ -75,6 +79,9 @@ class System:
         kwargs["timeout"] = float(kwargs["timeout"])
         kwargs["debug_timeout"] = float(kwargs["debug_timeout"])
         kwargs["debug_listen_seconds"] = int(kwargs["debug_listen_seconds"])
+        kwargs["saprouter"] = (kwargs["saprouter"] or "").strip()
+        if kwargs["saprouter"]:
+            parse_route(kwargs["saprouter"])  # sai cú pháp thì báo lúc lưu, không phải lúc gọi
         return cls(**kwargs)
 
     def to_dict(self) -> dict:

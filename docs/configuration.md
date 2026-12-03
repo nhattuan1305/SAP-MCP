@@ -28,6 +28,7 @@ web admin (http://127.0.0.1:8766).
 | `username` / `password` | (trống) | Basic auth |
 | `verify_ssl` | `true` | Đặt `false` khi hệ dùng cert tự ký |
 | `ca_bundle` | (trống) | Đường dẫn CA riêng, dùng thay cho `verify_ssl` |
+| `saprouter` | (trống) | Route string như trong SAP Logon, vd `/H/saprouter.example.com/S/3299`. Xem [Đi qua SAProuter](#đi-qua-saprouter) |
 | `timeout` | `30` | Trần HTTP thường, giây |
 | `allow_write` | `false` | Bật thì tool ghi mới chạy |
 | `write_packages` | `["Z*","Y*","$TMP"]` | Package được phép ghi |
@@ -40,6 +41,25 @@ web admin (http://127.0.0.1:8766).
 
 Sửa cấu hình trên web admin thì chỉ các trường có trên form bị đổi. Bỏ trống
 mật khẩu khi sửa nghĩa là giữ mật khẩu cũ.
+
+## Đi qua SAProuter
+
+Hệ chỉ vào được qua SAProuter (SAP Logon có ô "SAProuter String") thì:
+
+- `saprouter`: chép nguyên route string từ SAP Logon, vd
+  `/H/saprouter.example.com/S/3299`. Nhiều router nối nhau và mật khẩu `/W/` đều được.
+- `url`: vẫn là IP nội bộ của application server, nhưng port là port
+  HTTPS của ICM (`443NN`, NN là instance number), không phải port GUI
+  `32NN`. Xem port trong SMICM → Goto → Services.
+
+SAP-MCP mở TCP tới router đầu tiên, xin route tới `host:port` trong `url`,
+rồi chạy TLS + HTTP trên kết nối đó. Có `saprouter` thì proxy HTTP của máy
+(biến `HTTPS_PROXY`, proxy hệ điều hành) không được dùng.
+
+Điều kiện phía SAP: `saprouttab` phải có dòng `P` (không phải `S`, vì `S`
+chỉ cho giao thức SAP) cho phép tới IP và port HTTPS đó. Thiếu thì Test kết
+nối báo `SAProuter refused the route ...: route permission denied`, và người
+quản trị router phải thêm dòng, vd `P * sapdev.corp 44300`.
 
 ## Đổi client hoặc ngôn ngữ cho một lời gọi
 
