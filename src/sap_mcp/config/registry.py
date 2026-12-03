@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 from dataclasses import MISSING, dataclass, field, fields
@@ -44,6 +45,10 @@ class System:
     ca_bundle: str | None = None
     # Route string như SAP Logon, vd /H/192.0.2.10/S/3299; url vẫn là IP nội bộ.
     saprouter: str = ""
+    # Có rfc_sysnr thì gọi ADT qua RFC (gateway 33NN, như Eclipse ADT) thay
+    # cho HTTP; host lấy từ url. rfc_library là đường dẫn sapnwrfc.dll.
+    rfc_sysnr: str = ""
+    rfc_library: str = ""
     timeout: float = 30.0
     allow_write: bool = False
     write_packages: list[str] | None = None
@@ -82,6 +87,13 @@ class System:
         kwargs["saprouter"] = (kwargs["saprouter"] or "").strip()
         if kwargs["saprouter"]:
             parse_route(kwargs["saprouter"])  # sai cú pháp thì báo lúc lưu, không phải lúc gọi
+        kwargs["rfc_sysnr"] = str(kwargs["rfc_sysnr"] or "").strip()
+        kwargs["rfc_library"] = (kwargs["rfc_library"] or "").strip()
+        if kwargs["rfc_sysnr"]:
+            if not re.fullmatch(r"\d\d", kwargs["rfc_sysnr"]):
+                raise ValueError("rfc_sysnr must be a 2-digit instance number, e.g. 00")
+            if not kwargs["rfc_library"]:
+                raise ValueError("rfc_library (path to sapnwrfc.dll) is required for RFC")
         return cls(**kwargs)
 
     def to_dict(self) -> dict:

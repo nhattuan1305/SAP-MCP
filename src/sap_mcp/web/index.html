@@ -356,16 +356,35 @@ fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
     <div class="dlg-body">
       <fieldset class="group">
         <legend class="group-title"><span data-icon="plug"></span>Kết nối</legend>
-        <div class="field">
-          <label for="e-url">Application Server <span class="req" aria-hidden="true">*</span></label>
-          <input class="input mono" id="e-url" required placeholder="10.0.0.5" autocomplete="off" spellcheck="false" aria-describedby="e-url-help">
-          <span class="help" id="e-url-help">IP hoặc host. Port khác 44300 thì ghi thêm, vd 10.0.0.5:44301.</span>
-          <span class="ferr" id="e-url-err" hidden></span>
+        <div class="grid3">
+          <div class="field" style="grid-column: span 2">
+            <label for="e-url">Application Server <span class="req" aria-hidden="true">*</span></label>
+            <input class="input mono" id="e-url" required placeholder="10.0.0.5" autocomplete="off" spellcheck="false" aria-describedby="e-url-help">
+            <span class="help" id="e-url-help">IP hoặc host. Port là 443 + Instance Number; port khác thì ghi host:port.</span>
+            <span class="ferr" id="e-url-err" hidden></span>
+          </div>
+          <div class="field">
+            <label for="e-instance">Instance Number</label>
+            <input class="input mono" id="e-instance" placeholder="00" autocomplete="off" maxlength="2" inputmode="numeric">
+            <span class="ferr" id="e-instance-err" hidden></span>
+          </div>
         </div>
         <div class="field">
           <label for="e-saprouter">SAProuter String</label>
           <input class="input mono" id="e-saprouter" placeholder="/H/192.0.2.10/S/3299" autocomplete="off" spellcheck="false" aria-describedby="e-saprouter-help">
           <span class="help" id="e-saprouter-help">Chép từ SAP Logon nếu hệ chỉ vào được qua SAProuter. Application Server vẫn là IP nội bộ, port HTTPS (443NN).</span>
+        </div>
+        <div class="switch-row">
+          <span class="switch"><input type="checkbox" role="switch" id="e-rfc" aria-describedby="e-rfc-desc"><span class="track"></span></span>
+          <div class="switch-text">
+            <label for="e-rfc">Kết nối qua RFC</label>
+            <p id="e-rfc-desc">Gọi ADT qua gateway 33NN như Eclipse ADT, dùng Instance Number. Bật khi port HTTP(S) bị chặn.</p>
+          </div>
+        </div>
+        <div class="field" id="e-rfc-lib-row" hidden>
+          <label for="e-rfc-lib">Đường dẫn sapnwrfc.dll</label>
+          <input class="input mono" id="e-rfc-lib" placeholder="C:\...\System64\sapnwrfc.dll" autocomplete="off" spellcheck="false">
+          <span class="ferr" id="e-rfc-lib-err" hidden></span>
         </div>
         <div class="grid2">
           <div class="field">
@@ -503,10 +522,15 @@ fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
         <div class="field">
           <label for="a-url">Application Server <span class="req" aria-hidden="true">*</span></label>
           <input class="input mono" id="a-url" required placeholder="10.0.0.5" autocomplete="off" spellcheck="false" aria-describedby="a-url-help">
-          <span class="help" id="a-url-help">IP hoặc host. Port khác 44300 thì ghi thêm, vd 10.0.0.5:44301.</span>
+          <span class="help" id="a-url-help">IP hoặc host. Port là 443 + Instance Number; port khác thì ghi host:port.</span>
           <span class="ferr" id="a-url-err" hidden></span>
         </div>
-        <div class="field" style="grid-column: span 2">
+        <div class="field">
+          <label for="a-instance">Instance Number</label>
+          <input class="input mono" id="a-instance" value="00" placeholder="00" autocomplete="off" maxlength="2" inputmode="numeric">
+          <span class="ferr" id="a-instance-err" hidden></span>
+        </div>
+        <div class="field">
           <label for="a-language">Language</label>
           <input class="input mono" id="a-language" placeholder="EN" autocomplete="off" maxlength="2" style="text-transform:uppercase">
         </div>
@@ -515,6 +539,18 @@ fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
         <label for="a-saprouter">SAProuter String</label>
         <input class="input mono" id="a-saprouter" placeholder="/H/192.0.2.10/S/3299" autocomplete="off" spellcheck="false" aria-describedby="a-saprouter-help">
         <span class="help" id="a-saprouter-help">Chép từ SAP Logon nếu hệ chỉ vào được qua SAProuter. Application Server vẫn là IP nội bộ, port HTTPS (443NN).</span>
+      </div>
+      <div class="switch-row">
+        <span class="switch"><input type="checkbox" role="switch" id="a-rfc" aria-describedby="a-rfc-desc"><span class="track"></span></span>
+        <div class="switch-text">
+          <label for="a-rfc">Kết nối qua RFC</label>
+          <p id="a-rfc-desc">Gọi ADT qua gateway 33NN như Eclipse ADT, dùng Instance Number. Bật khi port HTTP(S) bị chặn.</p>
+        </div>
+      </div>
+      <div class="field" id="a-rfc-lib-row" hidden>
+        <label for="a-rfc-lib">Đường dẫn sapnwrfc.dll</label>
+        <input class="input mono" id="a-rfc-lib" placeholder="C:\...\System64\sapnwrfc.dll" autocomplete="off" spellcheck="false">
+        <span class="ferr" id="a-rfc-lib-err" hidden></span>
       </div>
       <div class="grid2">
         <div class="field">
@@ -942,7 +978,16 @@ const posInt = v => /^\d+$/.test(String(v).trim()) && parseInt(v, 10) > 0;
 // The server turns "10.0.0.5" into https://10.0.0.5:44300 (registry.normalize_url).
 const urlError = url => !url ? 'Bắt buộc nhập Application Server.' : /\s/.test(url) ? 'Không được có khoảng trắng.' : '';
 // Show the short form back in Edit when the URL is just the default https + 44300.
-const serverOf = u => /^https:\/\/[^/]+:44300\/?$/.test(u || '') ? u.slice(8).replace(/:44300\/?$/, '') : (u || '');
+// url <-> (Application Server, Instance Number): https://host:443NN splits, anything else stays whole.
+const splitUrl = u => { const m = /^https:\/\/([^/:]+):443(\d\d)\/?$/.exec(u || ''); return m ? [m[1], m[2]] : [u || '', '00']; };
+const withInstance = (host, nr) => /:\/\/|:\d+$/.test(host) ? host : `${host}:443${(nr || '00').padStart(2, '0')}`;
+const instanceError = nr => /^\d{0,2}$/.test(nr) ? '' : 'Nhập 2 chữ số, vd 00 hoặc 03.';
+// RFC on: Instance Number is the RFC system number; the dll path is required.
+const rfcFields = (p, nr) => $(`#${p}-rfc`).checked
+  ? { rfc_sysnr: (nr || '00').padStart(2, '0'), rfc_library: $(`#${p}-rfc-lib`).value.trim() }
+  : { rfc_sysnr: '' };
+const rfcLibError = p => $(`#${p}-rfc`).checked && !$(`#${p}-rfc-lib`).value.trim() ? 'Bắt buộc khi kết nối qua RFC.' : '';
+['e', 'a'].forEach(p => $(`#${p}-rfc`).addEventListener('change', () => { $(`#${p}-rfc-lib-row`).hidden = !$(`#${p}-rfc`).checked; }));
 
 /* ================= Edit ================= */
 const editDlg = $('#editDlg');
@@ -961,7 +1006,11 @@ function openEdit(name) {
   if (!s) { toast('Không tìm thấy system ' + name, { kind: 'err' }); return; }
   editing = name;
   $('#eName').textContent = s.name;
-  $('#e-url').value = serverOf(s.url);
+  [$('#e-url').value, $('#e-instance').value] = splitUrl(s.url);
+  $('#e-rfc').checked = !!s.rfc_sysnr;
+  $('#e-rfc-lib-row').hidden = !s.rfc_sysnr;
+  $('#e-rfc-lib').value = s.rfc_library || '';
+  if (s.rfc_sysnr) $('#e-instance').value = s.rfc_sysnr;
   $('#e-saprouter').value = s.saprouter || '';
   $('#e-client').value = s.client || '';
   $('#e-language').value = s.language || '';
@@ -981,7 +1030,7 @@ function openEdit(name) {
   $('#e-allow-debug').checked = !!s.allow_debug;
   $('#e-debug-timeout').value = s.debug_timeout ?? 1800;
   $('#e-debug-listen').value = s.debug_listen_seconds ?? 300;
-  ['e-url', 'e-timeout', 'e-debug-timeout', 'e-debug-listen'].forEach(id => setFieldError(id, ''));
+  ['e-url', 'e-instance', 'e-rfc-lib', 'e-timeout', 'e-debug-timeout', 'e-debug-listen'].forEach(id => setFieldError(id, ''));
   $('#editErr').hidden = true;
   syncRisk();
   editDlg.showModal();
@@ -993,11 +1042,13 @@ editDlg.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey |
 $('#editForm').addEventListener('submit', async e => {
   e.preventDefault();
   if (!editing) return;
-  const url = $('#e-url').value.trim();
+  const url = $('#e-url').value.trim(), nr = $('#e-instance').value.trim();
   const t = $('#e-timeout').value, dt = $('#e-debug-timeout').value, dl = $('#e-debug-listen').value;
   const intErr = v => posInt(v) ? '' : 'Nhập số nguyên lớn hơn 0.';
   if (showErrors({
     'e-url': urlError(url),
+    'e-instance': instanceError(nr),
+    'e-rfc-lib': rfcLibError('e'),
     'e-timeout': intErr(t),
     'e-debug-timeout': intErr(dt),
     'e-debug-listen': intErr(dl),
@@ -1006,12 +1057,13 @@ $('#editForm').addEventListener('submit', async e => {
   const name = editing;
   const body = {
     name,
-    url,
+    url: withInstance(url, nr),
     client: $('#e-client').value.trim() || '100',
     language: ($('#e-language').value.trim() || 'EN').toUpperCase(),
     username: $('#e-username').value.trim().toUpperCase(),
     password: $('#e-password').value,           // '' = keep existing
     saprouter: $('#e-saprouter').value.trim(),
+    ...rfcFields('e', nr),
     timeout: parseInt(t, 10),
     verify_ssl: $('#e-verify-ssl').checked,
     allow_write: $('#e-allow-write').checked,
@@ -1037,11 +1089,12 @@ $('#editForm').addEventListener('submit', async e => {
 
 /* ================= Add ================= */
 const addDlg = $('#addDlg');
-['a-name', 'a-url'].forEach(id => $('#' + id).addEventListener('input', () => setFieldError(id, '')));
+['a-name', 'a-url', 'a-instance'].forEach(id => $('#' + id).addEventListener('input', () => setFieldError(id, '')));
 
 function openAdd() {
   $('#addForm').reset();
-  ['a-name', 'a-url'].forEach(id => setFieldError(id, ''));
+  ['a-name', 'a-url', 'a-instance', 'a-rfc-lib'].forEach(id => setFieldError(id, ''));
+  $('#a-rfc-lib-row').hidden = true;
   $('#addErr').hidden = true;
   addDlg.showModal();
   $('#a-name').focus();
@@ -1052,22 +1105,25 @@ addDlg.addEventListener('close', () => $('#addBtn').focus());
 $('#addForm').addEventListener('submit', async e => {
   e.preventDefault();
   const name = $('#a-name').value.trim();
-  const url = $('#a-url').value.trim();
+  const url = $('#a-url').value.trim(), nr = $('#a-instance').value.trim();
   // The server merges into an existing system, so adding a taken name would
   // silently edit that system instead of creating a new one.
   if (showErrors({
     'a-name': !name ? 'Bắt buộc nhập name.' : /\s/.test(name) ? 'Name không được chứa khoảng trắng.'
       : findSys(name) ? 'Name đã tồn tại. Dùng Edit để sửa system đó.' : '',
     'a-url': urlError(url),
+    'a-instance': instanceError(nr),
+    'a-rfc-lib': rfcLibError('a'),
   })) return;
 
   const body = {
-    name, url,
+    name, url: withInstance(url, nr),
     client: $('#a-client').value.trim() || '100',
     language: ($('#a-language').value.trim() || 'EN').toUpperCase(),
     username: $('#a-username').value.trim().toUpperCase(),
     password: $('#a-password').value,
     saprouter: $('#a-saprouter').value.trim(),
+    ...rfcFields('a', nr),
     verify_ssl: $('#a-verify-ssl').checked,
   };
   $('#addErr').hidden = true;

@@ -27,7 +27,8 @@ CODE_ID = hashlib.sha1(os.path.abspath(os.path.dirname(__file__)).encode()).hexd
 MODULES = (admin, read, search, write, workflow, cts, diagnostics,
            insight, texts, ddic)
 
-PUBLIC_FIELDS = ("name", "url", "saprouter", "client", "language", "username",
+PUBLIC_FIELDS = ("name", "url", "saprouter", "rfc_sysnr", "rfc_library",
+                 "client", "language", "username",
                  "verify_ssl", "allow_write", "write_packages",
                  "write_objects", "require_transport", "allow_delete", "allow_debug",
                  "timeout", "debug_timeout", "debug_listen_seconds")

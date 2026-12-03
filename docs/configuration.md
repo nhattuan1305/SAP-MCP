@@ -22,13 +22,15 @@ web admin (http://127.0.0.1:8766).
 
 | Trường | Mặc định | Ý nghĩa |
 |---|---|---|
-| `url` | (bắt buộc) | `https://host:port` của hệ SAP. Ghi mỗi IP/host (ô "Application Server" trên web admin) thì tự thành `https://<host>:44300`; ghi `host:port` thì giữ port đó |
+| `url` | (bắt buộc) | `https://host:port` của hệ SAP. Ghi mỗi IP/host thì tự thành `https://<host>:44300`; ghi `host:port` thì giữ port đó. Web admin có ô "Application Server" và "Instance Number" (mặc định `00`): instance `NN` cho port `443NN` |
 | `client` | `100` | `sap-client` |
 | `language` | `EN` | `sap-language`, cũng là ngôn ngữ của thông báo lỗi |
 | `username` / `password` | (trống) | Basic auth |
 | `verify_ssl` | `true` | Đặt `false` khi hệ dùng cert tự ký |
 | `ca_bundle` | (trống) | Đường dẫn CA riêng, dùng thay cho `verify_ssl` |
 | `saprouter` | (trống) | Route string như trong SAP Logon, vd `/H/saprouter.example.com/S/3299`. Xem [Đi qua SAProuter](#đi-qua-saprouter) |
+| `rfc_sysnr` | (trống) | Instance number (2 chữ số). Có giá trị thì gọi ADT qua RFC thay cho HTTP. Xem [Kết nối qua RFC](#kết-nối-qua-rfc) |
+| `rfc_library` | (trống) | Đường dẫn `sapnwrfc.dll`, bắt buộc khi có `rfc_sysnr` |
 | `timeout` | `30` | Trần HTTP thường, giây |
 | `allow_write` | `false` | Bật thì tool ghi mới chạy |
 | `write_packages` | `["Z*","Y*","$TMP"]` | Package được phép ghi |
@@ -60,6 +62,26 @@ rồi chạy TLS + HTTP trên kết nối đó. Có `saprouter` thì proxy HTTP 
 chỉ cho giao thức SAP) cho phép tới IP và port HTTPS đó. Thiếu thì Test kết
 nối báo `SAProuter refused the route ...: route permission denied`, và người
 quản trị router phải thêm dòng, vd `P * sapdev.corp 44300`.
+
+## Kết nối qua RFC
+
+Khi không tới được port HTTP(S) của ICM nhưng tới được gateway (`33NN`), ví
+dụ SAProuter chỉ mở port cho SAP GUI và RFC, bật công tắc "Kết nối qua RFC"
+trên web admin. SAP-MCP gọi ADT giống Eclipse ADT: mỗi request gói vào một
+lần gọi function module `SADT_REST_RFC_ENDPOINT`.
+
+- `url`: host lấy từ đây (port bỏ qua). `rfc_sysnr`: instance number, trên
+  web admin là ô Instance Number.
+- `saprouter`: dùng chung, RFC cũng đi qua router đó.
+- `rfc_library`: đường dẫn `sapnwrfc.dll` 64-bit. Bộ cài SAP GUI 8.00 có sẵn
+  ở `...\PRES1\GUI\Windows\Win64\System64\sapnwrfc.dll`, hoặc lấy từ SAP NW
+  RFC SDK.
+- Chỉ chạy trên Windows. Không cần `pyrfc`.
+- User cần quyền RFC tới function group của `SADT_REST_RFC_ENDPOINT`, giống
+  user dùng Eclipse ADT.
+- Một lời gọi RFC không có timeout phía SAP-MCP: treo thì chờ tới khi SAP cắt.
+
+Kiểm tra trước: SAProuter phải cho route tới `<host>:33NN`.
 
 ## Đổi client hoặc ngôn ngữ cho một lời gọi
 
