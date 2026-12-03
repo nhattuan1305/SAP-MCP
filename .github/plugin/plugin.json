@@ -1,0 +1,25 @@
+{
+  "name": "sap-mcp",
+  "description": "SAP on-premise via ADT: starts the sap-mcp server for GitHub Copilot (read, search, write, activate ABAP, query data, debug, dumps, traces) and adds one skill per tool",
+  "author": { "name": "nhatpd" },
+  "repository": "https://github.com/nhattuan1305/SAP-MCP",
+  "license": "MIT",
+  "keywords": ["sap", "abap", "adt", "mcp"],
+  "skills": "./.claude/skills/",
+  "commands": "./commands/",
+  "mcpServers": {
+    "sap-abap": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["run", "--no-project", "--quiet",
+               "--with-editable", "${PLUGIN_ROOT}",
+               "python", "-m", "sap_mcp"],
+      "env": {
+        "SAP_MCP_TRANSPORT": "stdio",
+        "SAP_MCP_SYSTEMS": "~/.sap-mcp/systems.json",
+        "PYTHONUTF8": "1"
+      },
+      "tools": ["*"]
+    }
+  }
+}

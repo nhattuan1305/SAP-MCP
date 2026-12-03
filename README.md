@@ -111,6 +111,42 @@ Lưu ý:
    Remove-Item -Recurse -Force "$env:USERPROFILE\.sap-mcp"
    ```
 
+## Cài nhanh: plugin GitHub Copilot
+
+Cùng repo, cùng skill và MCP server, dùng được trong Copilot CLI và Copilot
+Chat của VS Code. Copilot CLI đọc `.github/plugin/plugin.json`, VS Code đọc
+`.claude-plugin/plugin.json`. Cấu hình dùng chung `~/.sap-mcp/systems.json`
+với plugin Claude Code.
+
+**Copilot CLI**
+
+```text
+copilot plugin marketplace add nhattuan1305/SAP-MCP
+copilot plugin install sap-mcp@sap-mcp
+```
+
+Repo private thì dùng `https://<github-user>@github.com/nhattuan1305/SAP-MCP.git`
+ở lệnh đầu. Trong một session Copilot cũng gõ được `/plugin marketplace add ...`
+và `/plugin install sap-mcp@sap-mcp`. Cài xong mở lại `copilot`.
+
+**VS Code (Copilot Chat, chế độ Agent)**
+
+- Bật setting `chat.plugins.enabled`.
+- Command Palette → "Chat: Install Plugin from Source", nhập
+  `https://github.com/nhattuan1305/SAP-MCP`. Hoặc thêm
+  `"chat.plugins.marketplaces": ["nhattuan1305/SAP-MCP"]` vào settings rồi cài
+  `sap-mcp` từ "Chat: Open Customizations" → Browse.
+- Plugin đã cài bằng Copilot CLI thì VS Code tự thấy, không cần cài lại.
+
+**Sau khi cài**: gõ `/admin` (hoặc `/sap-mcp:admin`, tuỳ client) để kiểm tra
+máy và mở web admin, rồi thêm hệ SAP như bước 3 đến 6 của phần Claude Code.
+Server hiện tên `sap-abap`. Nếu nó báo lỗi vì bật trước khi tải xong lần đầu:
+Copilot CLI gõ `/mcp`, VS Code dùng "MCP: List Servers" để khởi động lại.
+
+Cập nhật: `copilot plugin update sap-mcp`. Gỡ: `copilot plugin uninstall sap-mcp`
+rồi `copilot plugin marketplace remove sap-mcp`. Trong VS Code gỡ ở trang
+Plugins của "Chat: Open Customizations".
+
 ## Cài đặt để phát triển
 
 ```bash

@@ -15,7 +15,8 @@ MCP server (Python, FastMCP) cho SAP on-premise qua ADT, kèm web admin.
 - `.claude-plugin/`, `commands/admin.md`, `src/sap_mcp/admin.py`: đóng gói
   repo thành plugin Claude Code (skill, MCP server stdio chạy qua `uv`, lệnh
   `/sap-mcp:admin` kiểm tra máy rồi mở web admin port 8767). Cấu hình plugin ở `~/.sap-mcp/systems.json`. Sửa xong
-  chạy `claude plugin validate ./`. `.mcp.json` để local, không commit:
+  chạy `claude plugin validate ./`. `.github/plugin/plugin.json` là bản cho
+  Copilot CLI (dùng `${PLUGIN_ROOT}`): sửa manifest này thì sửa cả bản kia. `.mcp.json` để local, không commit:
   plugin sẽ nạp nó nếu nằm trong git.
 - `tests/unit/`: pytest, không cần SAP. `tests/integration/`: cần SAP thật.
 
