@@ -20,9 +20,16 @@ def test_blocks_sap_standard_namespace_even_when_allowed():
     assert err and "namespace" in err.lower()
 
 
-@pytest.mark.parametrize("name", ["ZCL_A", "YCL_A", "$FOO", "/VNX/CL_A"])
+@pytest.mark.parametrize("name", ["ZCL_A", "YCL_A", "$FOO", "/VNX/CL_A",
+                                  "LZDEMOTOP", "LZDEMOF01", "SAPLZDEMO"])
 def test_allows_customer_namespaces(name):
     assert check_write(sys_(), "$TMP", name, None) is None
+
+
+@pytest.mark.parametrize("name", ["LSVIMTOP", "SAPLSVIM", "SAPZX", "LCL_A"])
+def test_blocks_sap_function_group_includes(name):
+    err = check_write(sys_(write_packages=["*"]), "$TMP", name, None)
+    assert err and "namespace" in err.lower()
 
 
 def test_blocks_package_outside_write_packages():

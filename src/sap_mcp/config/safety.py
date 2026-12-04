@@ -25,7 +25,9 @@ _SAP_NAMESPACE_EXTRA = {"ORACLE"}
 # Z*, Y*, $* (local) hoặc namespace khách hàng /XXX/… — đây cũng chỉ là kiểm
 # tra cú pháp; mọi /XXX/ không nằm trong danh sách đen ở trên được coi là
 # namespace khách hàng, kể cả khi thực tế nó có thể do SAP giữ riêng.
-_CUSTOM_NS = re.compile(r"^(?:[ZY]|\$|/[A-Z0-9_]{1,8}/)", re.IGNORECASE)
+# L/SAPL + Z/Y: include (LZFGTOP, LZFGF01) và main program (SAPLZFG) của
+# function group khách hàng ZFG — SAP sinh tên này, không đổi được.
+_CUSTOM_NS = re.compile(r"^(?:(?:(?:SAP)?L)?[ZY]|\$|/[A-Z0-9_]{1,8}/)", re.IGNORECASE)
 
 # Tên object ABAP hợp lệ: tiền tố namespace /XXX/ tùy chọn, theo sau là tối đa
 # 40 ký tự chữ/số/underscore/$ (object local như $TMP dùng dấu $). Khớp toàn

@@ -124,7 +124,8 @@ Mọi tool ghi đi qua cùng một cổng kiểm tra:
 2. Package phải khớp `write_packages`. Có `write_objects` thì tên object cũng
    phải khớp.
 3. Object trong namespace SAP chuẩn **luôn** bị từ chối. Không cấu hình tắt
-   được.
+   được. Include và main program của function group khách hàng (`LZDEMOTOP`,
+   `LZDEMOF01`, `SAPLZDEMO`) được coi là object khách hàng.
 4. Package transportable mà `require_transport` bật thì phải truyền TR.
    Package local (`$TMP`, `$...`) không cần TR.
 
