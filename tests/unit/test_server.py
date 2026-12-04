@@ -29,10 +29,11 @@ async def tool_names(mcp) -> set[str]:
 
 
 @pytest.mark.anyio
-async def test_focused_mode_registers_75_tools(tmp_path):
-    """64 + WriteTextElements, WriteMessageClass, WriteDomain, WriteDataElement, GetAppLog, GetJobLog + CreateTransport + DeleteObject + WriteTableType, WriteLockObject, PublishServiceBinding = 75."""
+async def test_focused_mode_registers_78_tools(tmp_path):
+    """64 + WriteTextElements, WriteMessageClass, WriteDomain, WriteDataElement, GetAppLog, GetJobLog + CreateTransport + DeleteObject + WriteTableType, WriteLockObject, PublishServiceBinding = 75, + GetApiReleaseState, GetBadi, WriteBadiImplementation = 78."""
     names = await tool_names(build(tmp_path))
-    assert len(names) == 75
+    assert len(names) == 78
+    assert {"GetApiReleaseState", "GetBadi", "WriteBadiImplementation"} <= names
     assert {"WriteTextElements", "WriteMessageClass", "WriteDomain",
             "WriteDataElement", "GetAppLog", "GetJobLog"} <= names
     assert "GetSource" in names and "ImportFromFile" in names
@@ -42,10 +43,10 @@ async def test_focused_mode_registers_75_tools(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_expert_mode_registers_88_tools(tmp_path):
-    """79 + the 9 tools added to focused mode = 88."""
+async def test_expert_mode_registers_91_tools(tmp_path):
+    """78 focused + 13 expert-only = 91."""
     names = await tool_names(build(tmp_path, mode="expert"))
-    assert len(names) == 88
+    assert len(names) == 91
     assert "DeleteObject" in names and "GetClass" in names
     assert "GrepPackage" in names and "DeleteTransport" in names
 
@@ -71,7 +72,7 @@ async def test_core_tools_survive_every_disabled_group(tmp_path):
     names = await tool_names(build(tmp_path, mode="expert",
                                    disabled="C,T,G,GC,R,I,D,H,P,5,U,X,N"))
     assert "GetSource" in names and "WriteSource" in names
-    assert len(names) == 52
+    assert len(names) == 55
 
 
 @pytest.mark.anyio
@@ -90,8 +91,8 @@ async def test_disabling_group_d_removes_every_debug_tool(tmp_path):
 @pytest.mark.anyio
 async def test_group_d_does_not_disturb_the_core_count(tmp_path):
     """Tắt D phải trả về đúng bộ tool của P1, không thừa không thiếu."""
-    assert len(await tool_names(build(tmp_path, disabled="D,P"))) == 44
-    assert len(await tool_names(build(tmp_path, mode="expert", disabled="D,P"))) == 57
+    assert len(await tool_names(build(tmp_path, disabled="D,P"))) == 47
+    assert len(await tool_names(build(tmp_path, mode="expert", disabled="D,P"))) == 60
 
 
 def test_server_exposes_the_debug_manager_for_shutdown(tmp_path):

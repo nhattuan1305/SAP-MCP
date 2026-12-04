@@ -16,6 +16,22 @@ PUBLIC_INFO = b"""<?xml version="1.0"?>
   </RFCSI_EXPORT>
 </rfc:SAP_SYSTEM_INFO>"""
 
+ADT_INFO = b"""<?xml version="1.0" encoding="utf-8"?><atom:feed xmlns:atom="http://www.w3.org/2005/Atom">
+<atom:entry><atom:id>ApplicationServerName</atom:id><atom:title>sapdev_DEV_00</atom:title></atom:entry>
+<atom:entry><atom:id>NodeName</atom:id><atom:title>sapdev</atom:title></atom:entry>
+<atom:entry><atom:id>DBSystem</atom:id><atom:title>HDB</atom:title></atom:entry>
+<atom:entry><atom:id>DBRelease</atom:id><atom:title>2.00.076</atom:title></atom:entry>
+<atom:entry><atom:id>KernelRelease</atom:id><atom:title>916</atom:title></atom:entry>
+<atom:entry><atom:id>KernelPatchLevel</atom:id><atom:title>100</atom:title></atom:entry>
+<atom:entry><atom:id>OSName</atom:id><atom:title>Linux</atom:title></atom:entry>
+</atom:feed>"""
+
+ADT_COMPONENTS = b"""<?xml version="1.0" encoding="utf-8"?><atom:feed xmlns:atom="http://www.w3.org/2005/Atom">
+<atom:entry><atom:id>S4CORE</atom:id><atom:title>108;SAPK-10801INS4CORE;0001;S/4HANA Core Applications 1</atom:title></atom:entry>
+<atom:entry><atom:id>SAP_BASIS</atom:id><atom:title>758;SAPK-75801INSAPBASIS;0001;SAP Basis Component</atom:title></atom:entry>
+<atom:entry><atom:id>ZADDON</atom:id><atom:title>100;SAPK-100;0000;Some add-on</atom:title></atom:entry>
+</atom:feed>"""
+
 DISCOVERY = b"""<?xml version="1.0"?>
 <app:service xmlns:app="http://www.w3.org/2007/app">
   <app:workspace>
@@ -66,10 +82,12 @@ def test_registers_three_tools_with_pascal_case_names(tmp_path):
     assert set(mcp.fns) == {"ListSystems", "GetConnectionInfo", "GetSystemInfo"}
 
 
-def test_get_system_info_text(tmp_path):
+def test_get_system_info_falls_back_to_public_info(tmp_path):
+    # Older releases have no ADT system feeds.
     def handler(request):
-        assert request.url.path == "/sap/public/info"
-        return httpx.Response(200, content=PUBLIC_INFO)
+        if request.url.path == "/sap/public/info":
+            return httpx.Response(200, content=PUBLIC_INFO)
+        return httpx.Response(404)
 
     mcp = Capture()
     admin.register(mcp, ctx_with(handler, tmp_path),
@@ -197,3 +215,37 @@ def test_connection_info_reports_other_systems_when_one_is_broken(tmp_path):
 
     assert "GOOD" in out and "BAD" in out
     assert "- GOOD: ✅" in out
+
+
+def _adt_feeds(request, public=404):
+    if request.url.path == "/sap/bc/adt/system/information":
+        return httpx.Response(200, content=ADT_INFO)
+    if request.url.path == "/sap/bc/adt/system/components":
+        return httpx.Response(200, content=ADT_COMPONENTS)
+    if request.url.path == "/sap/public/info":
+        return httpx.Response(public, content=PUBLIC_INFO if public == 200 else b"")
+    return httpx.Response(200, content=DISCOVERY)
+
+
+def test_get_system_info_works_when_public_info_is_off(tmp_path):
+    # /sap/public/info is often deactivated in SICF: 404 "No application class".
+    mcp = Capture()
+    admin.register(mcp, ctx_with(_adt_feeds, tmp_path),
+                   make_gate(mcp, "focused", set()))
+    out = mcp.fns["GetSystemInfo"]("DEV")
+    assert "SID: DEV" in out and "ABAP release: 758" in out
+    assert "Kernel: 916 patch 100" in out and "HDB 2.00.076" in out
+    assert "S4CORE     108 SP 1" in out and "(+1 more components)" in out
+
+
+def test_parse_components_and_adt_info():
+    comps = admin.parse_components(ADT_COMPONENTS)
+    assert comps["SAP_BASIS"] == {"release": "758", "sp": "1",
+                                  "description": "SAP Basis Component"}
+    assert comps["ZADDON"]["sp"] == "0"
+    assert admin.parse_adt_info(ADT_INFO)["sid"] == "DEV"
+
+
+def test_probe_release_comes_from_components(tmp_path):
+    ctx = ctx_with(_adt_feeds, tmp_path)
+    assert admin.probe(ctx, ctx.registry.get("DEV"))["release"] == "758"

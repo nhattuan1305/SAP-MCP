@@ -1,4 +1,4 @@
-from ..adt import atc as atc_mod
+from ..adt import apirelease, atc as atc_mod, enhancements
 from ..adt import devtools, objectinfo, search as search_mod, source as source_mod
 from ..adt import uri as uri_mod
 from ..transport.errors import AdtError
@@ -148,6 +148,39 @@ def register(mcp, ctx: ToolContext, tool) -> None:
                 objectinfo.transports(s, object_type, name, group),
                 objectinfo.versions(s, object_type, name, group, include))
         return call(ctx, system, run)
+
+    @tool("GetApiReleaseState")
+    def get_api_release_state(system: str, object_type: str = "", name: str = "",
+                              parent: str | None = None, uri: str = "") -> str:
+        """Release contracts of one object (C0 extend, C1 use in ABAP Cloud / key user apps, C2 remote API, C3, C4): state (RELEASED, DEPRECATED, NOT_RELEASED...), successor, ABAP language version, and a plain clean-core verdict.
+
+        Use before writing ABAP Cloud / clean-core code (S/4HANA Private Cloud,
+        tier 1) to check that a table, CDS view, class, interface or function
+        module may be used, or to find the released successor of a deprecated
+        or unreleased object. Prefer RunATC with an ABAP Cloud variant to check
+        a whole object's usages at once.
+        Pass object_type + name (TABL/DDLS/CLAS/INTF/FUNC/DTEL/...) or the uri
+        from SearchObject. parent: function group of a FUNC (empty = looked up)."""
+        def run(s):
+            group = parent
+            if (not uri and object_type
+                    and uri_mod.kind(object_type).code == "FUNC" and not group):
+                group = source_mod.function_group_of(s, name)
+            return fmt.api_release(apirelease.release_state(
+                s, object_type, name, group, uri))
+        return call(ctx, system, run)
+
+    @tool("GetBadi")
+    def get_badi(system: str, name: str) -> str:
+        """New-style BAdI (enhancement framework): reads a BAdI implementation (ENHO: BAdI definition, implementing class, active flag, filter values), a BAdI enhancement spot (ENHS: BAdI definitions with interface, single/multiple use, filters) or a BAdI definition by name, and lists the implementations of the spot or BAdI with their active state.
+
+        Use when the user asks which BAdI implementations exist or are active,
+        which class implements a BAdI, what a BAdI's interface is, or before
+        creating an implementation. Prefer FindExitRegistrations for classic
+        BAdIs (SE18/SE19), BTEs and customer exits, GetSource with
+        object_type="ENHO" for source-code enhancements, and GetTypeHierarchy
+        on the BAdI interface for every implementing class."""
+        return call(ctx, system, lambda s: fmt.badi(enhancements.read(s, name)))
 
     @tool("GetTypeHierarchy")
     def get_type_hierarchy(system: str, name: str, object_type: str = "CLAS",

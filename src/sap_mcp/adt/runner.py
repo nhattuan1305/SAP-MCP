@@ -1302,6 +1302,46 @@ def _message_abort(err: AdtError) -> dict | None:
                       f"{msg['number']}: {msg['text']}")}
 
 
+# A report that builds its own screen or GUI control (CALL SCREEN with a custom
+# container, CL_GUI_ALV_GRID) needs SAP GUI; this session has none, so the
+# control constructor raises CNTL_ERROR and the run dumps (measured on 758).
+_NEEDS_GUI = re.compile(r"CL_GUI_|CNTL_(SYSTEM_)?ERROR|DYNPRO_SEND_IN_BACKGROUND"
+                        r"|DYNP_|SAPGUI|CALL_SCREEN")
+
+
+def _dump_hint(session: AdtSession, err: AdtError) -> str:
+    """Name the short dump behind a 500 and say what it means. Never raises.
+
+    The 500 page (HTTP) and the RFC failure text both carry the dump's short
+    text, which is also the title of the dump in the ST22 feed: match on that,
+    not on time, because the feed's time stamps are not in one time zone.
+    """
+    from . import diagnostics
+
+    text = " ".join((err.message or "").split())
+    if err.status != 500 or not text:
+        return ""
+    try:
+        rows = diagnostics.list_dumps(session, limit=20)["rows"]
+    except Exception:  # noqa: BLE001 — a hint must not hide the real error
+        return ""
+    user = session.system.username.upper()
+    hits = [r for r in rows if r["title"] and r["title"] in text]
+    hits.sort(key=lambda r: user not in r["user"].upper())  # own dumps first
+    if not hits:
+        return ""
+    dump = hits[0]
+    hint = (f" Short dump {dump['error']} in {dump['program']}; read it with "
+            f"GetDump(dump_id={dump['id']!r}).")
+    if _NEEDS_GUI.search(" ".join((dump["error"], dump["program"],
+                                   dump["title"]))):
+        hint += (" The report opens its own screen or a GUI control (custom "
+                 "container, ALV grid on a dynpro). RunReport runs without SAP "
+                 "GUI, so such a report cannot run here: run it in SAP GUI, or "
+                 "query its data with RunQuery.")
+    return hint
+
+
 def run_report(session: AdtSession, report: str,
                parameters: dict | None = None, variant: str = "",
                max_rows: int = DEFAULT_MAX_ROWS,
@@ -1344,7 +1384,11 @@ def run_report(session: AdtSession, report: str,
         except AdtError as e:
             result = _message_abort(e)
             if result is None:
-                raise
+                hint = _dump_hint(session, e)
+                if not hint:
+                    raise
+                raise AdtError(e.status, e.code, f"{e.message}.{hint}",
+                               e.system, e.action) from e
     finally:
         # A used request stays listed on 758; drop ours, the trace is kept.
         for req in requests:

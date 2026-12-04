@@ -65,6 +65,10 @@ RunReport("DEV", "ZDEMO_REPORT", {"S_BUKRS": ["1000", "2000"]})
   The report's data then comes from `DebuggerDetach`.
 - A long run returns "still running in the background": collect it with
   `DebuggerPoll`.
+- No SAP GUI is attached. A report that calls its own screen with a custom
+  container or ALV grid control dumps (`CNTL_ERROR`). When a run dumps,
+  the error names the short dump and its id for `GetDump`, and says when
+  the cause is a GUI control. Run such reports in SAP GUI instead.
 
 ## Related
 

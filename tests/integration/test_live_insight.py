@@ -141,7 +141,9 @@ def test_jpy_amounts_are_shown_without_decimals(session):
     shown = query.display_amounts(session, r)
     for raw, row in zip(stored, shown["rows"]):
         assert "." not in row[1]
-        assert abs(float(row[1].rstrip("-")) - float(raw.rstrip("-")) * 100) < 1
+        # SAP writes the sign behind the number (100.00-), the display in
+        # front (-10000): compare magnitudes.
+        assert abs(abs(float(row[1].strip("-"))) - float(raw.strip("-")) * 100) < 1
     assert any("RWCUR" in n for n in shown["notes"])
 
 

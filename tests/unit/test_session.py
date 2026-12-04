@@ -290,3 +290,51 @@ def test_concurrent_token_fetch_happens_once():
     for t in threads:
         t.join()
     assert len(fetch_count) == 1
+
+
+def test_token_fetch_keeps_the_session_type_of_the_waiting_request():
+    # A stateless GET ends the stateful session: refreshing the token between
+    # lock and PUT must not drop the lock.
+    seen = []
+
+    def handler(request):
+        if request.headers.get("x-csrf-token") == "fetch":
+            seen.append(request.headers["x-sap-adt-sessiontype"])
+            return httpx.Response(200, headers={"x-csrf-token": "TOK"})
+        return httpx.Response(200)
+
+    s = session(handler)
+    s.put("/sap/bc/adt/programs/programs/zdemo/source/main", stateful=True)
+    s._token = ""
+    s.post("/sap/bc/adt/activation")
+    assert seen == ["stateful", "stateless"]
+
+
+def test_rfc_session_sends_no_csrf_fetch():
+    from sap_mcp.transport.rfc import RfcTransport
+
+    class Lib:
+        def __init__(self):
+            self.calls = []
+
+        def open(self, params):
+            return 1
+
+        def close(self, conn):
+            pass
+
+        def reset(self, conn):
+            pass
+
+        def call(self, conn, method, uri, headers, body):
+            self.calls.append((method, dict(headers).get("X-CSRF-Token")))
+            return 200, [], b""
+
+    lib = Lib()
+    system = System.from_dict("DEV", {"url": "10.0.0.5", "rfc_sysnr": "03",
+                                      "rfc_library": "sapnwrfc.dll"})
+    s = AdtSession(system, transport=RfcTransport(system, lib=lib))
+    s.post("/sap/bc/adt/programs/programs/zdemo", stateful=True)
+    s.put("/sap/bc/adt/programs/programs/zdemo/source/main", stateful=True)
+    assert [m for m, _ in lib.calls] == ["POST", "PUT"]
+    assert all(tok is None for _, tok in lib.calls)

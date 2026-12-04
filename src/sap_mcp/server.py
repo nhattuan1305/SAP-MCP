@@ -53,6 +53,13 @@ Common workflows:
 - Program errors: ListDumps → GetDump.
 - RAP service: WriteSource the DDLS, BDEF, SRVD (DCLS for access control) →
   CreateObject SRVB (expert mode) → Activate → PublishServiceBinding.
+- Clean core (S/4HANA Private Cloud, ABAP Cloud): GetApiReleaseState says whether
+  a table, CDS view, class or function module is released (C1) and names its
+  successor. Extend standard code through a BAdI, not a modification:
+  GetBadi (interface, filters, existing implementations) →
+  WriteBadiImplementation → EditSource on the implementing class.
+- RunReport dumps on reports that need SAP GUI controls: read the dump it
+  names with GetDump.
 
 When an error occurs:
 - 'Unknown column' / table not found → GetTableStructure, SearchObject.

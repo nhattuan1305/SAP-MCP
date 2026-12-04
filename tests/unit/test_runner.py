@@ -360,3 +360,37 @@ def test_error_message_dump_becomes_a_clear_error():
                             "text": "No data for plant 1000"}
     assert "E ZMM 012: No data for plant 1000" in fmt.report_result({"report": "Z1", **r})
     assert runner._message_abort(AdtError(500, "", "Program X not found")) is None
+
+
+DUMP_FEED = b"""<?xml version="1.0" encoding="utf-8"?>
+<atom:feed xmlns:atom="http://www.w3.org/2005/Atom">
+<atom:entry>
+ <atom:author><atom:name>U</atom:name></atom:author>
+ <atom:category term="RAISE_EXCEPTION" label="ABAP runtime error"/>
+ <atom:category term="CL_GUI_CUSTOM_CONTAINER=======CP" label="Terminated ABAP program"/>
+ <atom:id>/sap/bc/adt/vit/runtime/dumps/D1</atom:id>
+ <atom:title>Exception condition "CNTL_ERROR" triggered</atom:title>
+</atom:entry>
+</atom:feed>"""
+
+
+def _session(feed=DUMP_FEED):
+    def handler(request):
+        return httpx.Response(200, content=feed)
+    return AdtSession(SYS, transport=httpx.MockTransport(handler))
+
+
+def test_dump_hint_names_the_dump_and_explains_gui_reports():
+    from sap_mcp.transport.errors import AdtError
+    err = AdtError(500, "", 'Internal Server Error Exception condition '
+                   '"CNTL_ERROR" triggered (ABAP runtime error, see ST22)')
+    hint = runner._dump_hint(_session(), err)
+    assert "RAISE_EXCEPTION in CL_GUI_CUSTOM_CONTAINER" in hint
+    assert "/sap/bc/adt/vit/runtime/dumps/D1" in hint
+    assert "without SAP GUI" in hint
+
+
+def test_dump_hint_is_empty_without_a_matching_dump():
+    from sap_mcp.transport.errors import AdtError
+    assert runner._dump_hint(_session(), AdtError(500, "", "other")) == ""
+    assert runner._dump_hint(_session(), AdtError(404, "", "x")) == ""

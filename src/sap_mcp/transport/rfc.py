@@ -6,6 +6,7 @@ GUI/RFC. Gọi thẳng sapnwrfc.dll (NW RFC SDK, có sẵn trong bộ cài SAP G
 bằng ctypes, vì pyrfc đã bị SAP ngừng hỗ trợ và gỡ khỏi PyPI.
 """
 import ctypes as C
+import os
 import sys
 import threading
 from urllib.parse import urlsplit
@@ -14,7 +15,11 @@ import httpx
 
 FM = "SADT_REST_RFC_ENDPOINT"
 # RFC_RC: kết nối hỏng thì bỏ handle, lần gọi sau mở lại.
-_BROKEN = {1, 13}  # RFC_COMMUNICATION_FAILURE, RFC_INVALID_HANDLE
+_BROKEN = {1, 6, 7, 13}  # COMMUNICATION_FAILURE, CLOSED, CANCELED, INVALID_HANDLE
+# Dump hoặc message E/A/X trong ABAP: SAP trả lỗi rồi ĐÓNG kết nối. Qua HTTP
+# cùng tình huống là một trang 500 của ICF; transport dựng lại đúng trang đó
+# để lớp trên (vd. RunReport đọc "(Message E 00 398)") chạy như với HTTP.
+RUNTIME_FAILURE, ABAP_MESSAGE = 3, 4
 # Header do httpx tự thêm, không có nghĩa trong RFC (đã đăng nhập bằng user RFC).
 _DROP = {"authorization", "host", "content-length", "accept-encoding",
          "connection", "cookie"}
@@ -36,6 +41,9 @@ class _ConnParam(C.Structure):
 class RfcError(Exception):
     def __init__(self, info: _ErrorInfo):
         self.code = info.code
+        self.key, self.text = info.key, info.message
+        self.msg_class, self.msg_type = info.msg_class, info.msg_type
+        self.msg_number = info.msg_number
         super().__init__(" ".join(x for x in (info.key, info.message) if x)
                          or f"RFC error {info.code}")
 
@@ -45,6 +53,8 @@ _PH, _PU, _U, _RC = C.POINTER(C.c_void_p), C.POINTER(C.c_uint), C.c_uint, C.c_in
 _SIGNATURES = {
     "RfcOpenConnection": (_H, [C.POINTER(_ConnParam), _U, _E]),
     "RfcCloseConnection": (_RC, [_H, _E]),
+    "RfcResetServerContext": (_RC, [_H, _E]),
+    "RfcSetTraceDir": (_RC, [_S, _E]),
     "RfcGetFunctionDesc": (_H, [_H, _S, _E]),
     "RfcCreateFunction": (_H, [_H, _E]),
     "RfcDestroyFunction": (_RC, [_H, _E]),
@@ -70,6 +80,11 @@ class NwRfc:
         if sys.platform != "win32":
             # shortcut: SAP_UC là UTF-16 = c_wchar chỉ trên Windows; Linux/macOS cần tự mã hoá chuỗi.
             raise OSError("ADT over RFC is only supported on Windows")
+        # Mặc định SDK ghi dev_rfc.log vào thư mục hiện hành (thư mục project
+        # của người dùng), ngay lúc nạp DLL; RFC_TRACE_DIR phải có trước đó.
+        trace_dir = os.path.join(os.path.expanduser("~"), ".sap-mcp")
+        os.makedirs(trace_dir, exist_ok=True)
+        os.environ.setdefault("RFC_TRACE_DIR", trace_dir)
         try:
             self._dll = C.WinDLL(path)
         except OSError as e:
@@ -77,6 +92,8 @@ class NwRfc:
         for name, (restype, argtypes) in _SIGNATURES.items():
             fn = getattr(self._dll, name)
             fn.restype, fn.argtypes = restype, argtypes
+        self._dll.RfcSetTraceDir(os.environ["RFC_TRACE_DIR"],
+                                 C.byref(_ErrorInfo()))
 
     def open(self, params: dict) -> int:
         err = _ErrorInfo()
@@ -89,6 +106,11 @@ class NwRfc:
 
     def close(self, conn: int) -> None:
         self._dll.RfcCloseConnection(conn, C.byref(_ErrorInfo()))
+
+    def reset(self, conn: int) -> None:
+        """Bỏ user context phía ABAP, giữ kết nối (RfcResetServerContext)."""
+        err = _ErrorInfo()
+        self._ok(self._dll.RfcResetServerContext(conn, C.byref(err)), err)
 
     def call(self, conn: int, method: str, uri: str,
              headers: list[tuple[str, str]], body: bytes):
@@ -172,13 +194,32 @@ class NwRfc:
 
 
 def connection_params(system) -> dict:
+    # NO_COMPRESSION: with RFC compression on, some request bodies arrive
+    # corrupted and SAP dumps XML_FORMAT_ERROR in SADT_REST_RFC_ENDPOINT
+    # before ADT runs (measured: NW RFC SDK 7.50 PL11 against NW 7.58, a
+    # 200 KB syntax-check body failed every time, either half alone passed,
+    # and the same body passed uncompressed). ADT payloads are text, so the
+    # cost is bandwidth only.
     params = {"ASHOST": urlsplit(system.url).hostname,
               "SYSNR": system.rfc_sysnr, "CLIENT": system.client,
               "LANG": system.language, "USER": system.username,
-              "PASSWD": system.password}
+              "PASSWD": system.password, "NO_COMPRESSION": "1"}
     if system.saprouter:
         params["SAPROUTER"] = system.saprouter
     return params
+
+
+def abap_error_page(e: RfcError) -> str:
+    """Text an ICF 500 page carries for the same failure over HTTP."""
+    text = " ".join((e.text or str(e)).split())
+    if e.code == ABAP_MESSAGE and e.msg_type:
+        return (f"Internal Server Error {text} "
+                f"(Message {e.msg_type} {e.msg_class} {e.msg_number})")
+    return f"Internal Server Error {text} (ABAP runtime error, see ST22)"
+
+
+def _stateful(request: httpx.Request) -> bool:
+    return request.headers.get("x-sap-adt-sessiontype", "").lower() == "stateful"
 
 
 class RfcTransport(httpx.BaseTransport):
@@ -186,6 +227,14 @@ class RfcTransport(httpx.BaseTransport):
 
     Một transport giữ một kết nối RFC = một session ABAP, nên lock và
     stateful session của ADT sống trên đó giống như cookie session của HTTP.
+
+    Khác HTTP ở chỗ session RFC KHÔNG tự hết sau một request stateless: mọi
+    thứ request đó để lại trong user context (subroutine pool của data
+    preview, attribute static, bộ nhớ) cộng dồn qua các lần gọi. Đo trên
+    NetWeaver 7.58: lần RunQuery thứ 37 dump GENERATE_SUBPOOL_DIR_FULL (tối đa
+    36 subroutine pool một session). Vì vậy sau mỗi request stateless,
+    transport reset server context; HTTP cũng kết thúc stateful session khi
+    gặp request stateless, nên lock vẫn chỉ sống qua chuỗi request stateful.
     shortcut: lời gọi RFC không có timeout; treo thì chờ tới khi SAP cắt.
     """
 
@@ -208,13 +257,34 @@ class RfcTransport(httpx.BaseTransport):
                     self._conn = self._lib.open(self._params)
                 status, out, body = self._lib.call(
                     self._conn, request.method, uri, headers, request.read())
+                if not _stateful(request):
+                    self._reset()
             except RfcError as e:
+                if e.code in (RUNTIME_FAILURE, ABAP_MESSAGE):
+                    self._conn = None
+                    return httpx.Response(500, text=abap_error_page(e),
+                                          request=request)
                 if e.code in _BROKEN:
                     self._conn = None
                 raise httpx.ConnectError(f"RFC: {e}", request=request) from e
             except OSError as e:
                 raise httpx.ConnectError(str(e), request=request) from e
         return httpx.Response(status, headers=out, content=body, request=request)
+
+    def _reset(self) -> None:
+        """Reset user context; lỗi thì bỏ kết nối để lần sau mở cái mới.
+
+        Không ném: response của request vừa xong vẫn đúng, chỉ có context
+        bẩn. Đóng kết nối cũng xoá context, chậm hơn một lần mở lại.
+        """
+        try:
+            self._lib.reset(self._conn)
+        except (RfcError, OSError):
+            try:
+                self._lib.close(self._conn)
+            except (RfcError, OSError):
+                pass
+            self._conn = None
 
     def close(self) -> None:
         with self._lock:

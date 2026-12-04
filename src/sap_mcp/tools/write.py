@@ -1,6 +1,7 @@
-from ..adt import (crud, deletion, devtools, edit, servicebinding,
+from ..adt import (crud, deletion, devtools, edit, enhancements, servicebinding,
                    source as source_mod, uri)
 from ..config.safety import check_write, gate_name
+from ..transport.errors import AdtError
 from . import format as fmt
 from ._registry import ToolContext, call, require_delete, require_write
 
@@ -30,6 +31,30 @@ def register(mcp, ctx: ToolContext, tool) -> None:
         return call(ctx, system, lambda s: edit.write_source(
             s, object_type, name, source, package, transport, activate,
             parent, include, description))
+
+    @tool("WriteBadiImplementation")
+    def write_badi_implementation(system: str, enhancement: str, badi: str,
+                                  implementation: str = "", class_name: str = "",
+                                  package: str | None = None,
+                                  transport: str | None = None,
+                                  description: str = "", active: bool = True,
+                                  filters: dict | None = None) -> str:
+        """Create or update one implementation of a new-style BAdI (enhancement framework, SE19): the enhancement implementation (ENHO), the BAdI implementation inside it and, if missing, the implementing class with empty methods of the BAdI interface; then activate.
+
+        Use when the user wants to implement a BAdI, change which class
+        implements it, set its filter values, or switch an implementation
+        active/inactive. Read the BAdI first with GetBadi (interface, filters,
+        existing implementations). Then fill the class methods with
+        EditSource/WriteSource. Classic BAdIs (SE18/SE19 classic) are not
+        supported.
+        enhancement: ENHO name (created in package if missing).
+        implementation: BAdI implementation name (default = enhancement).
+        class_name: implementing class (default ZCL_<implementation>, created
+        if missing). filters: {"FILTER_NAME": "value"} for BAdIs with filters.
+        active=False saves the implementation without letting it run."""
+        return call(ctx, system, lambda s: enhancements.write_implementation(
+            s, enhancement, badi, implementation, class_name, package,
+            transport, description, active, filters))
 
     @tool("EditSource")
     def edit_source(system: str, object_type: str, name: str, old: str,
@@ -251,13 +276,24 @@ def register(mcp, ctx: ToolContext, tool) -> None:
         objects; its reasons are returned and nothing is deleted.
         Types: PROG, INCL, CLAS, INTF, FUGR (with its modules), FUNC (parent =
         function group, optional), TABL, STRU, DTEL, DOMA, TTYP, ENQU (EZ*/EY*),
-        MSAG, DDLS, DDLX, DCLS, BDEF, SRVD, SRVB (unpublish it first), DEVC
+        MSAG, DDLS, DDLX, DCLS, BDEF, SRVD, SRVB (unpublish it first), ENHO
+        (source-code enhancement or BAdI implementation), DEVC
         (gated on its own name). Only customer objects (Z*, Y*, own
         namespace) in write_packages; transport is required for a non-local
         package. Needs allow_write AND allow_delete.
         """
         def run(session):
+            nonlocal object_type
             code = uri.kind(object_type).code
+            if code == "ENHO":
+                # SearchObject shows both kinds as ENHO; the source-code
+                # collection dumps on a BAdI implementation, so ask the
+                # BAdI one first (404 there = source-code enhancement).
+                try:
+                    if crud.exists(session, "ENHO/XHB", name):
+                        object_type = code = "ENHO/XHB"
+                except AdtError:
+                    pass
             package = (name if code == "DEVC" else
                        source_mod.object_package(session, object_type, name,
                                                  parent)) or ""

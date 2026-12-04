@@ -80,8 +80,23 @@ lần gọi function module `SADT_REST_RFC_ENDPOINT`.
 - User cần quyền RFC tới function group của `SADT_REST_RFC_ENDPOINT`, giống
   user dùng Eclipse ADT.
 - Một lời gọi RFC không có timeout phía SAP-MCP: treo thì chờ tới khi SAP cắt.
+- File log của NW RFC SDK (`dev_rfc.log`, trace) ghi vào `~/.sap-mcp`, không
+  ghi vào thư mục project. Đặt biến môi trường `RFC_TRACE_DIR` để đổi chỗ.
 
 Kiểm tra trước: SAProuter phải cho route tới `<host>:33NN`.
+
+Hành vi khác HTTP mà transport RFC tự bù, để tool chạy giống nhau trên cả hai
+đường (đo trên NetWeaver 7.58):
+
+| HTTP | RFC | SAP-MCP làm gì |
+|---|---|---|
+| Mỗi request stateless có user context riêng | Một kết nối = một user context, sống qua mọi request | Reset server context sau mỗi request stateless. Không reset thì lần `RunQuery` thứ 37 dump `GENERATE_SUBPOOL_DIR_FULL` |
+| Ghi phải có CSRF token | Không kiểm, không trả token | Không hỏi token. Request hỏi token là stateless, sẽ reset mất lock giữa lock và ghi |
+| Dump hay message E/A/X: trang 500 của ICF | Lỗi RFC, SAP đóng kết nối | Dựng lại trang 500 tương ứng, mở kết nối mới ở lần gọi sau |
+| Body gửi đi không nén | NW RFC SDK nén bảng dữ liệu; với vài body cỡ trăm KB, SAP giải nén hỏng và dump `XML_FORMAT_ERROR` (đo với SDK 7.50 PL11) | Tắt nén (`NO_COMPRESSION=1`). Body ADT là XML hay source, tốn băng thông hơn một chút nhưng không hỏng |
+
+Reset server context tốn thêm một vòng gọi RFC sau mỗi request stateless.
+Request stateful (giữ lock, debugger) không reset.
 
 ## Đổi client hoặc ngôn ngữ cho một lời gọi
 
@@ -138,7 +153,7 @@ một report treo sẽ giữ một work process của SAP rất lâu mà không 
 | `SAP_MCP_SYSTEMS` | `./systems.json` | Đường dẫn file cấu hình, nhận `~`. Server tự nạp lại khi file đổi. Plugin dùng `~/.sap-mcp/systems.json` |
 | `SAP_MCP_TRANSPORT` | `http` | `stdio` để MCP client tự bật server, không có web admin (xem README) |
 | `SAP_MCP_PORT` | `8766` | Cổng HTTP |
-| `SAP_MCP_MODE` | `focused` | `focused` (75 tool) hoặc `expert` (88 tool) |
+| `SAP_MCP_MODE` | `focused` | `focused` (78 tool) hoặc `expert` (91 tool) |
 | `SAP_MCP_DISABLED_GROUPS` | (trống) | Tắt nhóm tool, ví dụ `C` hoặc `C,D,P` |
 | `SAP_MCP_HOST` | `127.0.0.1` | `0.0.0.0` để máy khác trong LAN dùng được, bắt buộc kèm `SAP_MCP_TOKEN` |
 | `SAP_MCP_TOKEN` | (trống) | Máy khác phải gửi `Authorization: Bearer <token>` |

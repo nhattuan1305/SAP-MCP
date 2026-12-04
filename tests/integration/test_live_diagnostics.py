@@ -18,9 +18,6 @@ from sap_mcp.transport.errors import AdtError
 
 pytestmark = pytest.mark.integration
 
-REPORT = "ZPG_DEMO_AI"
-
-
 def test_dump_feed_rejects_the_accept_header_vsp_sends(session):
     """vibing-steampunk gửi 'application/atom+xml'. Trên NW 758 nó là 406.
     Test này ghim lý do FEED phải có ';type=feed', để không ai 'dọn dẹp' nó."""
@@ -82,7 +79,7 @@ def test_sql_trace_state_is_readable(session):
     assert state["instance"], "thiếu tên instance"
 
 
-def test_trace_round_trip(session, debug_system):
+def test_trace_round_trip(session, debug_system, report):
     """Đặt yêu cầu đo → chạy code → đọc truy cập CSDL → dọn.
 
     Đây là đường thay cho ST05: `st05/trace/directory` trên NW 758 chỉ trả một
@@ -92,12 +89,12 @@ def test_trace_round_trip(session, debug_system):
     from sap_mcp.adt import runner
 
     before = {t["id"] for t in diag.list_traces(session, limit=100)}
-    started = diag.start_trace(session, REPORT, object_type="report")
+    started = diag.start_trace(session, report, object_type="report")
     new_traces = []
     try:
         assert started["created"], "SAP trả 200 nhưng không tạo yêu cầu trace nào"
 
-        result = runner.run_report(session, REPORT, max_rows=1)
+        result = runner.run_report(session, report, max_rows=1)
         assert not result["error"], result["error"]
 
         after = diag.list_traces(session, limit=100)

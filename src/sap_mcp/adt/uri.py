@@ -94,6 +94,11 @@ KINDS: dict[str, ObjectKind] = {
     # Source-code enhancement (hook implementation) only; BAdI
     # implementations live under .../enhoxhb/ and have no source.
     "ENHO": _k("ENHO", "ENHO/XHH", "enhancements/enhoxhh", creatable=False),
+    # BAdI enhancement implementation: same TADIR type ENHO, own collection,
+    # no source. Written by WriteBadiImplementation; listed here so lock,
+    # activate and DeleteObject reach it (GET on enhoxhh dumps for it).
+    "ENHO/XHB": _k("ENHO/XHB", "ENHO/XHB", "enhancements/enhoxhb",
+                   source=False, creatable=False),
 }
 
 ALIASES = {

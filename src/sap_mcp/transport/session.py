@@ -71,18 +71,29 @@ class AdtSession:
         )
         self._token = ""
         self._token_lock = threading.Lock()
+        # Qua RFC, SAP không kiểm CSRF (đã đăng nhập bằng RFC logon) và cũng
+        # không trả token: hỏi token trước mỗi lệnh ghi chỉ tốn một vòng, và
+        # vì request hỏi token là stateless nên nó còn reset mất lock (đo trên
+        # NetWeaver 7.58).
+        self._csrf = not isinstance(transport, RfcTransport)
 
     # --- CSRF ---
 
-    def _fetch_token(self, action: str = "") -> str:
+    def _fetch_token(self, action: str = "", stateful: bool = False) -> str:
         """Lấy token CSRF mới từ DISCOVERY. LUÔN gọi khi đang giữ
-        self._token_lock — tự nó không khoá, để tránh khoá lồng."""
+        self._token_lock — tự nó không khoá, để tránh khoá lồng.
+
+        Mang cùng session type với request đang chờ token: một GET stateless
+        kết thúc stateful session, nên làm mới token giữa lock và PUT sẽ làm
+        mất lock."""
         try:
             resp = self._client.get(
                 DISCOVERY,
                 params=self._params(None),
                 headers={"X-CSRF-Token": "fetch",
-                         "Accept": "application/atomsvc+xml"})
+                         "Accept": "application/atomsvc+xml",
+                         "X-sap-adt-sessiontype":
+                             "stateful" if stateful else "stateless"})
         except httpx.HTTPError as e:
             raise AdtError(
                 0, "", f"could not fetch CSRF token from {DISCOVERY}: {e}",
@@ -90,9 +101,9 @@ class AdtSession:
         self._token = resp.headers.get("x-csrf-token", "")
         return self._token
 
-    def _token_or_fetch(self, action: str = "") -> str:
+    def _token_or_fetch(self, action: str = "", stateful: bool = False) -> str:
         with self._token_lock:
-            return self._token or self._fetch_token(action)
+            return self._token or self._fetch_token(action, stateful)
 
     @staticmethod
     def _csrf_rejected(resp: httpx.Response) -> bool:
@@ -125,8 +136,8 @@ class AdtSession:
                 check: bool = True,
                 timeout: float | None = None) -> httpx.Response:
         """Gửi một request ADT. Ném AdtError khi lỗi (trừ khi check=False)."""
-        needs_token = method.upper() not in ("GET", "HEAD")
-        token = self._token_or_fetch(action) if needs_token else None
+        needs_token = self._csrf and method.upper() not in ("GET", "HEAD")
+        token = self._token_or_fetch(action, stateful) if needs_token else None
         content = body.encode("utf-8") if isinstance(body, str) else body
 
         def send(tok):
@@ -141,7 +152,7 @@ class AdtSession:
             if needs_token and self._csrf_rejected(resp):
                 with self._token_lock:
                     self._token = ""
-                    fresh = self._fetch_token(action)
+                    fresh = self._fetch_token(action, stateful)
                 resp = send(fresh)
         except httpx.HTTPError as e:
             raise AdtError(0, "", str(e), self.system.name, action) from e

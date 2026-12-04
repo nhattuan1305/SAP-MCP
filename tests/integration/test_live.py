@@ -14,10 +14,12 @@ def test_discovery_reports_core_collections(session):
     assert caps.has(session, "oo")
 
 
-def test_public_info_returns_release(session):
-    from sap_mcp.tools.admin import read_public_info
-    info = read_public_info(session)
+def test_system_info_returns_sid_and_release(session):
+    # Works whether or not /sap/public/info is active in SICF.
+    from sap_mcp.tools.admin import read_system_info
+    info = read_system_info(session)
     assert info.get("sid") and info.get("release")
+    assert "SAP_BASIS" in info["components"]
 
 
 def test_search_finds_a_standard_class(session):

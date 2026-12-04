@@ -3,9 +3,9 @@ rem ============================================================
 rem  SAP-MCP - khoi dong MCP server + web admin
 rem
 rem  Cach dung:
-rem      run.bat                 cong 8766, che do focused (75 tool)
+rem      run.bat                 cong 8766, che do focused (78 tool)
 rem      run.bat 8767            doi cong
-rem      run.bat 8767 expert     doi cong + bat het 88 tool
+rem      run.bat 8767 expert     doi cong + bat het 91 tool
 rem
 rem  Bien moi truong ghi de duoc: SAP_MCP_PORT, SAP_MCP_MODE,
 rem  SAP_MCP_SYSTEMS, SAP_MCP_DISABLED_GROUPS,

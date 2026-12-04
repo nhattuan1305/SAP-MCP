@@ -47,6 +47,9 @@ GetSQLTraceState("DEV")
   in ST05.
 - Trace records themselves are not available over ADT REST on NetWeaver 758,
   only the Fiori link returned at the end.
+- The details are those of the application server the session runs on. A
+  trace switched on on another server of the same system is listed as
+  "also on, other application server", since it slows that server too.
 
 ## Related
 

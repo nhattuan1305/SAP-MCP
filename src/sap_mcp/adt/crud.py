@@ -60,8 +60,13 @@ def parse_lock_handle(data: bytes) -> str:
 def lock(session: AdtSession, object_type: str, name: str,
          parent: str | None = None) -> str:
     """Lấy lock MODIFY. Ném AdtError nếu object đang bị khoá nơi khác."""
-    path = uri.root_path(object_type, name, parent)
-    action = f"locking {uri.kind(object_type).code} {name.upper()}"
+    return lock_path(session, uri.root_path(object_type, name, parent),
+                     f"{uri.kind(object_type).code} {name.upper()}")
+
+
+def lock_path(session: AdtSession, path: str, label: str) -> str:
+    """lock() cho object không có trong uri.KINDS (vd. ENHO/XHB)."""
+    action = f"locking {label}"
     resp = session.post(path, accept=LOCK_ACCEPT, stateful=True,
                         params={"_action": "LOCK", "accessMode": "MODIFY"},
                         action=action)
@@ -81,8 +86,16 @@ def unlock(session: AdtSession, object_type: str, name: str, handle: str,
     SE80, nhưng để unlock ném lên sẽ đè mất lỗi gốc đang xử lý.
     """
     try:
-        resp = session.post(uri.root_path(object_type, name, parent),
-                            stateful=True, check=False,
+        path = uri.root_path(object_type, name, parent)
+    except ValueError:
+        return False
+    return unlock_path(session, path, handle)
+
+
+def unlock_path(session: AdtSession, path: str, handle: str) -> bool:
+    """unlock() theo path. Không bao giờ ném, cùng lý do."""
+    try:
+        resp = session.post(path, stateful=True, check=False,
                             params={"_action": "UNLOCK", "lockHandle": handle})
         return resp.status_code in (200, 202, 204)
     except (AdtError, ValueError):

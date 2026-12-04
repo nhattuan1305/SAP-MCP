@@ -1,6 +1,6 @@
 # Tool
 
-Server có **88 tool**: 75 tool ở mode `focused` (mặc định), thêm 13 tool ở
+Server có **91 tool**: 78 tool ở mode `focused` (mặc định), thêm 13 tool ở
 mode `expert`. Cách dùng từng tool (khi nào dùng, tham số, bẫy) nằm trong skill
 của nó: `.claude/skills/sap-mcp-<tool>/SKILL.md`, tên tool đổi sang
 kebab-case (`GetSource` →
@@ -39,6 +39,7 @@ dùng cho `SAP_MCP_DISABLED_GROUPS`. Cột **Quyền**: công tắc trong
 | | `GetFunctionGroup` | | | |
 | | `GetObjectInfo` | | | |
 | | `GetTypeHierarchy` | | | |
+| | `GetApiReleaseState` | | | |
 | | `GetProgram` | expert | | |
 | | `GetClass` | expert | | |
 | | `GetInterface` | expert | | |
@@ -57,6 +58,7 @@ dùng cho `SAP_MCP_DISABLED_GROUPS`. Cột **Quyền**: công tắc trong
 | | `FindDefinition` | | | |
 | | `FindReferences` | | | |
 | | `FindExitRegistrations` | | | |
+| | `GetBadi` | | | |
 | Dữ liệu | `RunQuery` | | | |
 | | `GetTableContents` | | | |
 | | `GetTableStructure` | | | |
@@ -68,6 +70,7 @@ dùng cho `SAP_MCP_DISABLED_GROUPS`. Cột **Quyền**: công tắc trong
 | | `CreatePackage` | | | write |
 | | `CloneObject` | | | write |
 | | `ImportFromFile` | | | write |
+| | `WriteBadiImplementation` | | | write |
 | | `ExportToFile` | | | |
 | | `DeleteObject` | | | write, delete |
 | | `LockObject` | | | write |
@@ -131,6 +134,9 @@ trợ giúp trong `$TMP`, kể cả khi chỉ đọc (xem [debugging.md](debuggi
   thể là gọi động: `FindExitRegistrations`.
 - Sửa code: `GetSource` → `EditSource` (sửa một đoạn) hoặc `WriteSource`
   (thay toàn bộ) → tự syntax check và activate.
+- Clean core (Private Cloud, ABAP Cloud): `GetApiReleaseState` cho biết object
+  có được release (C1) không và object thay thế; mở rộng chuẩn bằng BAdI:
+  `GetBadi` → `WriteBadiImplementation` → `EditSource` trên class.
 - Lỗi chương trình: `ListDumps` → `GetDump`.
 - Chậm: `StartTrace` → chạy code → `ListTraces` → `GetTrace`.
 - Debug: xem [debugging.md](debugging.md).

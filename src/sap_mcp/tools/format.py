@@ -342,7 +342,9 @@ def sql_trace_state(state: dict) -> str:
     if state.get("changed_by") or state.get("changed_at"):
         lines.append(f"  last changed by: {state.get('changed_by') or '(unknown)'}"
                      f" at {state.get('changed_at','')}")
-    if on:
+    for other in state.get("others_on") or []:
+        lines.append(f"  also on, other application server {other}")
+    if on or state.get("others_on"):
         lines.append("  ⚠ a running trace slows down the whole system: turn it off "
                      "in ST05 when no longer needed")
     if state.get("ui"):
@@ -558,4 +560,83 @@ def atc(result: dict, max_findings: int = 100) -> str:
     if found and "CLOUD" in result.get("variant", ""):
         lines.append("  (ABAP Cloud variant: classic code such as dynpros and FORMs is flagged "
                      "even when not wrong. For classic programs, rerun with variant='DEFAULT'.)")
+    return "\n".join(lines)
+
+
+def api_release(r: dict) -> str:
+    from ..adt.apirelease import CONTRACTS, type_code, verdict
+
+    obj = r.get("object") or {}
+    label = f"{type_code(obj.get('type') or '')} {obj.get('name') or r['uri']}"
+    lines = [f"API release state of {label.strip()}"]
+    if r.get("language_version"):
+        lines[0] += f" (ABAP language version: {r['language_version']})"
+    if not r["contracts"]:
+        lines.append("SAP returned no release contracts for this object type.")
+        return "\n".join(lines)
+    lines.append("")
+    for c in r["contracts"]:
+        state = c["state"] or "?"
+        lines.append(f"  {c['contract']}  {state:<26} "
+                     f"{CONTRACTS.get(c['contract'], '')}")
+        if state in ("RELEASED", "DEPRECATED"):
+            vis = [w for w, ok in (("ABAP Cloud", c["cloud_development"]),
+                                   ("key user apps", c["key_user_apps"])) if ok]
+            if vis:
+                lines.append(f"      visible in: {', '.join(vis)}")
+        for s in c["successors"]:
+            lines.append(f"      successor: {type_code(s['type'])} {s['name']}"
+                         f"  [{s['uri']}]")
+        if c["successor_concept"]:
+            lines.append(f"      successor concept: {c['successor_concept']}")
+    lines.append("")
+    lines.extend(verdict(r))
+    return "\n".join(lines)
+
+
+def badi(r: dict) -> str:
+    kind = r["kind"]
+    head = f"{r.get('name', '')} — {r.get('description', '')}".rstrip(" —")
+    pkg = f" (package {r['package']})" if r.get("package") else ""
+    if kind in ("implementation", "other_enhancement"):
+        lines = [f"Enhancement implementation {head}{pkg}"]
+        if kind == "other_enhancement":
+            lines.append(f"Tool type {r.get('tool') or '?'}: not a BAdI "
+                         "implementation. Read source-code enhancements with "
+                         "GetSource(object_type='ENHO').")
+        for i in r["implementations"]:
+            flags = ", ".join(f for f, on in (("ACTIVE", i["active"]),
+                                              ("inactive", not i["active"]),
+                                              ("default", i["default"]),
+                                              ("example", i["example"])) if on)
+            lines.append(f"\n  BAdI implementation {i['name']} [{flags}]  {i['text']}")
+            lines.append(f"    BAdI definition: {i['badi']}  (spot {i['spot']})")
+            lines.append(f"    implementing class: {i['class'] or '-'}")
+            if i["filters"]:
+                lines.append(f"    filter: {' AND '.join(i['filters'])}")
+        return "\n".join(lines)
+
+    label = "BAdI enhancement spot" if kind == "spot" else "BAdI definition in spot"
+    lines = [f"{label} {head}{pkg}"]
+    for b in r["badis"]:
+        flags = ", ".join(f for f, on in (("single use", b["single_use"]),
+                                          ("multiple use", not b["single_use"]),
+                                          ("fallback class", b["fallback_class"]),
+                                          ("SAP internal", b["internal"])) if on)
+        lines.append(f"\n  BAdI {b['name']} [{flags}]  {b['text']}")
+        lines.append(f"    interface: {b['interface'] or '-'}")
+        if b["filters"]:
+            lines.append(f"    filters: {', '.join(b['filters'])}")
+    impls = r.get("implementations") or {"rows": [], "total": 0}
+    lines.append(f"\nImplementations ({impls['total']}):")
+    if not impls["rows"]:
+        lines.append("  none")
+    for row in impls["rows"]:
+        state = "active  " if row["active"] else "inactive"
+        lines.append(f"  {state}  {row['badi']:<30} {row['implementation']:<30} "
+                     f"(enhancement {row['enhancement']})")
+    if impls["total"] > len(impls["rows"]):
+        lines.append(f"  … {impls['total'] - len(impls['rows'])} more")
+    lines.append("\nDetails of one implementation: GetBadi(<enhancement name>). "
+                 "Code: GetSource(object_type='CLAS', name=<implementing class>).")
     return "\n".join(lines)

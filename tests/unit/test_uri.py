@@ -103,7 +103,7 @@ def test_cds_alias_removed():
 
 
 def test_creatable_flags():
-    not_creatable = {"VIEW", "MSAG", "TRAN", "ENHO", "ENQU"}
+    not_creatable = {"VIEW", "MSAG", "TRAN", "ENHO", "ENHO/XHB", "ENQU"}
     for code, k in uri.KINDS.items():
         expected = code not in not_creatable
         assert k.creatable is expected, (code, k.creatable)

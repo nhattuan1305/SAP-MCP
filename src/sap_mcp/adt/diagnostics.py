@@ -471,6 +471,30 @@ _SQL_FLAGS = ("sqlOn", "bufOn", "enqOn", "rfcOn", "httpOn", "apcOn", "amcOn",
               "authOn")
 
 
+def _sql_instance(block) -> dict:
+    out = {"instance": "", "host": "", "types": {}, "filter": {},
+           "changed_by": "", "changed_at": "", "local": False}
+    for el in block.iter():
+        tag = localname(el.tag)
+        text = (el.text or "").strip()
+        if tag in _SQL_FLAGS:
+            out["types"][tag] = text.lower() == "true"
+        elif tag in ("traceUser", "transactionCode", "program",
+                     "rfcFunction", "url", "wpId"):
+            if text:
+                out["filter"][tag] = text
+        elif tag in ("instance", "host"):
+            out[tag] = out[tag] or text
+        elif tag == "isLocal":
+            out["local"] = text.lower() == "true"
+        elif tag == "modificationUser":
+            out["changed_by"] = text
+        elif tag == "modificationDateTime":
+            # Never-touched instances report the epoch start.
+            out["changed_at"] = "" if text.startswith("1969") or text.startswith("1970") else text
+    return out
+
+
 def sql_trace_state(session: AdtSession) -> dict:
     """Trạng thái trace của ST05: loại nào đang bật, lọc theo ai.
 
@@ -479,24 +503,22 @@ def sql_trace_state(session: AdtSession) -> dict:
     """
     resp = session.get(SQL_STATE, action="reading SQL trace state")
     root = parse(resp.content)
-    out = {"instance": "", "host": "", "types": {}, "filter": {},
-           "changed_by": "", "changed_at": "", "ui": ""}
+    instances = []
     if root is not None:
-        for el in root.iter():
-            tag = localname(el.tag)
-            text = (el.text or "").strip()
-            if tag in _SQL_FLAGS:
-                out["types"][tag] = text.lower() == "true"
-            elif tag in ("traceUser", "transactionCode", "program",
-                         "rfcFunction", "url", "wpId"):
-                if text:
-                    out["filter"][tag] = text
-            elif tag in ("instance", "host"):
-                out[tag] = out[tag] or text
-            elif tag == "modificationUser":
-                out["changed_by"] = text
-            elif tag == "modificationDateTime":
-                out["changed_at"] = text
+        blocks = [el for el in root.iter()
+                  if localname(el.tag) == "traceStateInstance"] or [root]
+        instances = [_sql_instance(b) for b in blocks]
+    # One entry per application server; the one this session runs on is
+    # isLocal. A trace switched on elsewhere slows that server just the same.
+    local = next((i for i in instances if i["local"]),
+                 instances[0] if instances else None)
+    out = {"instance": "", "host": "", "types": {}, "filter": {},
+           "changed_by": "", "changed_at": "", "ui": "", "others_on": []}
+    if local:
+        out.update({k: v for k, v in local.items() if k != "local"})
+        out["others_on"] = [
+            f"{i['instance']}: {', '.join(t for t, on in i['types'].items() if on)}"
+            for i in instances if i is not local and any(i["types"].values())]
     # Bản ghi trace không phục vụ qua REST trên NW 758 — chỉ có đường sang
     # Fiori. Trả luôn link đó còn hơn im lặng để agent tưởng là không có gì.
     try:

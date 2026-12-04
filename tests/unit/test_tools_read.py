@@ -9,7 +9,8 @@ from sap_mcp.transport.pool import SessionPool
 
 FOCUSED_READ = {"GetSource", "GetObjectStructure", "GetClassInfo",
                 "GetPackage", "GetFunctionGroup", "SyntaxCheck",
-                "GetObjectInfo", "GetTypeHierarchy", "RunATC"}
+                "GetObjectInfo", "GetTypeHierarchy", "RunATC",
+                "GetApiReleaseState", "GetBadi"}
 EXPERT_READ = {"GetProgram", "GetClass", "GetInterface", "GetInclude",
                "GetFunction", "GetClassInclude"}
 

@@ -10,6 +10,7 @@ import pytest
 
 from sap_mcp.adt import crud, ddicwrite, edit, msgclass
 from sap_mcp.config.capabilities import Capabilities
+from sap_mcp.config.safety import DEFAULT_WRITE_PACKAGES
 from sap_mcp.tools import write
 from sap_mcp.tools._registry import ToolContext, make_gate
 from sap_mcp.transport.pool import SessionPool
@@ -196,7 +197,9 @@ def clean(pool, system):
 def tool_for(system, **over):
     target = dataclasses.replace(
         system, **{"allow_delete": True,
-                   "write_packages": [*system.write_packages, "$ZMCP_DEL*"],
+                   # None = DEFAULT_WRITE_PACKAGES; spelling that out keeps $TMP.
+                   "write_packages": [*(system.write_packages
+                                        or DEFAULT_WRITE_PACKAGES), "$ZMCP_DEL*"],
                    **over})
     mcp = SimpleNamespace(fns={})
 

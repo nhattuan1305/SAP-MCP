@@ -3,6 +3,7 @@ import httpx
 import pytest
 
 from sap_mcp.adt import diagnostics as diag
+from sap_mcp.tools import format as fmt
 from sap_mcp.config.registry import System
 from sap_mcp.transport.session import AdtSession
 
@@ -340,6 +341,33 @@ def test_sql_trace_state_surfaces_the_fiori_link():
 def test_sql_trace_state_survives_a_missing_directory():
     s = session({"/st05/trace/state": SQL_STATE})
     assert diag.sql_trace_state(s)["types"]["sqlOn"] is True
+
+
+SQL_STATE_TWO_SERVERS = b"""<?xml version="1.0" encoding="utf-8"?>
+<ts:traceStateInstanceTable xmlns:ts="http://www.sap.com/adt/tools/performance/tracestate">
+ <ts:traceStateInstance><ts:instance>sapdev_DEV_00</ts:instance><ts:host>sapdev</ts:host>
+  <ts:isLocal>true</ts:isLocal><ts:modificationUser>DEVUSER</ts:modificationUser>
+  <ts:traceTypes><ts:sqlOn>false</ts:sqlOn><ts:rfcOn>false</ts:rfcOn></ts:traceTypes>
+ </ts:traceStateInstance>
+ <ts:traceStateInstance><ts:instance>sapdev2_DEV_01</ts:instance><ts:host>sapdev2</ts:host>
+  <ts:isLocal>false</ts:isLocal>
+  <ts:modificationUser>&#0;&#0;&#0;&#0;&#0;&#0;&#0;&#0;&#0;&#0;&#0;&#0;</ts:modificationUser>
+  <ts:modificationDateTime>1969-12-31T17:00:00Z</ts:modificationDateTime>
+  <ts:traceTypes><ts:sqlOn>true</ts:sqlOn><ts:rfcOn>false</ts:rfcOn></ts:traceTypes>
+ </ts:traceStateInstance>
+</ts:traceStateInstanceTable>"""
+
+
+def test_sql_trace_state_survives_nul_characters_and_reads_every_server():
+    """SAP writes an initial user name as &#0; (illegal in XML 1.0, measured on
+    758): parsing must not give up, and a trace on another server counts."""
+    s = session({"/st05/trace/state": SQL_STATE_TWO_SERVERS})
+    out = diag.sql_trace_state(s)
+    assert out["instance"] == "sapdev_DEV_00" and out["types"]["sqlOn"] is False
+    assert out["others_on"] == ["sapdev2_DEV_01: sqlOn"]
+    text = fmt.sql_trace_state(out)
+    assert "also on, other application server sapdev2_DEV_01" in text
+    assert "slows down" in text
 
 
 @pytest.mark.parametrize("given", ["2026-10-28", "20261028", "28.10.2026", "28/10/2026"])

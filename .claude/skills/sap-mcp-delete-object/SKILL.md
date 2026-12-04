@@ -30,7 +30,9 @@ DeleteObject(system, object_type, name, transport=None, parent=None)
 
 - `object_type`: PROG, INCL, CLAS, INTF, FUGR (with its modules), FUNC,
   TABL, STRU, DTEL, DOMA, TTYP, ENQU, MSAG, DDLS, DDLX, DCLS, BDEF, SRVD,
-  SRVB, DEVC. TRAN is not supported. Unpublish an SRVB first with
+  SRVB, ENHO, DEVC. TRAN is not supported. ENHO covers both a source-code
+  enhancement and a BAdI implementation (`ENHO/XHB`); the tool finds out
+  which. Unpublish an SRVB first with
   `PublishServiceBinding(unpublish=True)`.
 - `parent`: the function group, for FUNC; looked up when omitted.
 - `transport`: required for a non-local package while `require_transport`
