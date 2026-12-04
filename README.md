@@ -76,7 +76,7 @@ Lưu ý:
 - Skill hiện dạng `sap-mcp:sap-mcp-<tool>`, server hiện là
   `plugin:sap-mcp:sap-abap`. Đừng để thêm một server SAP-MCP trong `.mcp.json`
   của project, vì tool sẽ hiện hai lần.
-- Plugin chạy chế độ focused (78 tool).
+- Plugin chạy chế độ focused (85 tool).
 - Mỗi cửa sổ Claude Code chạy một server riêng, nên debug session tính theo
   cửa sổ.
 - Web admin của plugin dùng port 8767. Port 8766 để cho `run.bat` và web admin
@@ -163,9 +163,9 @@ web admin thay vì sửa file.
 Windows: nhấp đúp `run.bat`, hoặc:
 
 ```bat
-run.bat              :: cổng 8766, chế độ focused (78 tool)
+run.bat              :: cổng 8766, chế độ focused (85 tool)
 run.bat 8767         :: đổi cổng
-run.bat 8767 expert  :: đổi cổng + bật đủ 91 tool
+run.bat 8767 expert  :: đổi cổng + bật đủ 98 tool
 ```
 
 `run.bat` tự đặt console về UTF-8, tự tạo `systems.json` từ file mẫu nếu chưa

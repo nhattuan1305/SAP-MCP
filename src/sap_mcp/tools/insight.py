@@ -1,4 +1,4 @@
-from ..adt import ddic, exits, navigate, query
+from ..adt import cds, ddic, exits, navigate, query, users
 from ..transport.errors import AdtError
 from . import format as fmt
 from ._registry import ToolContext, call
@@ -121,3 +121,44 @@ def register(mcp, ctx: ToolContext, tool) -> None:
                     code = {}
             return fmt.references(result, max_results, code)
         return call(ctx, system, run)
+
+    @tool("GetCdsDependencies")
+    def get_cds_dependencies(system: str, ddls: str, max_lines: int = 300) -> str:
+        """Whole SQL dependency tree of a CDS view, as Eclipse's Dependency Analyzer shows it: every FROM/JOIN source on every level, with its type and whether it has an access control (DCL).
+
+        Use when the user asks what a CDS view reads from, which tables are
+        behind it, why it is slow, or what a change to a base view affects
+        upwards. Associations are not part of the tree (they are not SQL
+        sources until used). Prefer GetSource(object_type="DDLS") for the
+        view's own definition, FindReferences for who uses the view.
+        ddls: the DDL source name (usually the CDS view name).
+        """
+        return call(ctx, system, lambda s: fmt.cds_dependencies(
+            cds.dependency_tree(s, ddls), max(1, int(max_lines))))
+
+    @tool("GetAnnotationChain")
+    def get_annotation_chain(system: str, entity: str, element: str = "",
+                             variant: str = "") -> str:
+        """Annotations in effect on a CDS entity or one of its elements, each with the object it comes from (the CDS itself, a base view, a metadata extension, a data element); overridden values are listed apart.
+
+        Use when the user asks why a Fiori field has a certain label, why it
+        is (not) shown or searchable, or which metadata extension wins.
+        Prefer GetSource(object_type="DDLX") to read one metadata extension.
+        element: field name as written in the CDS; empty = entity-level only.
+        variant: metadata extension variant, if the app uses one.
+        """
+        label = entity.strip().upper() + (f".{element.strip()}" if element.strip() else "")
+        return call(ctx, system, lambda s: fmt.annotation_chain(
+            cds.annotation_chain(s, entity, element, variant), label,
+            element.strip()))
+
+    @tool("FindUser")
+    def find_user(system: str, query: str = "", max_results: int = 20) -> str:
+        """Find SAP users whose user id or full name contains the query (case and Vietnamese accents ignored); returns user id and full name.
+
+        Use when the user names a person and a user id is needed (dump,
+        transport owner, trace or breakpoint user), or asks who a user id
+        is. Empty query lists all users (cut at max_results).
+        """
+        return call(ctx, system, lambda s: fmt.users(
+            *users.find_users(s, query), query, max(1, int(max_results))))

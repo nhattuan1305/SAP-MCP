@@ -12,7 +12,9 @@ thì cần thêm `allow_write: true` (xem mục "Object trợ giúp" bên dướ
 1. `SetBreakpoint`: đặt breakpoint. Breakpoint đặt trước vẫn giữ. Có bốn kiểu:
    dòng lệnh, loại câu lệnh, exception, message.
 2. `DebuggerListen`: trả về ngay, listener chạy nền.
-3. `RunClass` / `RunReport` / `RunUnitTests`: chạy code.
+3. `RunClass` / `RunReport` / `RunUnitTests` / `RunHttp`: chạy code. `RunHttp`
+   gọi service OData hay ICF, dùng để debug RAP behavior (determination,
+   validation, action).
 4. Breakpoint nổ thì bước 3 trả về ngay `Đã dừng ở breakpoint …`, chưa có
    dữ liệu. `DebuggerPoll` cho biết trạng thái bất cứ lúc nào.
 5. `DebuggerAttach`, rồi `DebuggerGetStack`, `DebuggerGetVariables`,

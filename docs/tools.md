@@ -1,6 +1,6 @@
 # Tool
 
-Server có **91 tool**: 78 tool ở mode `focused` (mặc định), thêm 13 tool ở
+Server có **98 tool**: 85 tool ở mode `focused` (mặc định), thêm 13 tool ở
 mode `expert`. Cách dùng từng tool (khi nào dùng, tham số, bẫy) nằm trong skill
 của nó: `.claude/skills/sap-mcp-<tool>/SKILL.md`, tên tool đổi sang
 kebab-case (`GetSource` →
@@ -32,6 +32,7 @@ dùng cho `SAP_MCP_DISABLED_GROUPS`. Cột **Quyền**: công tắc trong
 | Hệ thống | `ListSystems` | | | |
 | | `GetConnectionInfo` | | | |
 | | `GetSystemInfo` | | | |
+| | `FindUser` | | | |
 | Đọc source | `GetSource` | | | |
 | | `GetObjectStructure` | | | |
 | | `GetClassInfo` | | | |
@@ -40,6 +41,8 @@ dùng cho `SAP_MCP_DISABLED_GROUPS`. Cột **Quyền**: công tắc trong
 | | `GetObjectInfo` | | | |
 | | `GetTypeHierarchy` | | | |
 | | `GetApiReleaseState` | | | |
+| | `GetCdsDependencies` | | | |
+| | `GetAnnotationChain` | | | |
 | | `GetProgram` | expert | | |
 | | `GetClass` | expert | | |
 | | `GetInterface` | expert | | |
@@ -50,6 +53,7 @@ dùng cho `SAP_MCP_DISABLED_GROUPS`. Cột **Quyền**: công tắc trong
 | | `RunATC` | | | |
 | | `PrettyPrint` | | | |
 | | `CompareSource` | | | |
+| | `QuickFix` | | | write (khi apply) |
 | Tìm và điều hướng | `SearchObject` | | | |
 | | `GrepObjects` | | | |
 | | `GrepPackages` | | | |
@@ -97,6 +101,8 @@ dùng cho `SAP_MCP_DISABLED_GROUPS`. Cột **Quyền**: công tắc trong
 | | `DeleteTrace` | | P | debug |
 | | `DeleteTraceRequest` | | P | debug |
 | | `GetSQLTraceState` | | P | |
+| | `SetSQLTrace` | | P | debug |
+| | `ReadFeed` | | P | |
 | Debugger | `SetBreakpoint` | | D | debug |
 | | `DeleteBreakpoint` | | D | debug |
 | | `DebuggerListen` | | D | debug |
@@ -110,6 +116,7 @@ dùng cho `SAP_MCP_DISABLED_GROUPS`. Cột **Quyền**: công tắc trong
 | | `DebuggerSetWatchpoint` | | D | debug |
 | | `DebuggerStep` | | D | debug |
 | Chạy code | `RunClass` | | D | debug |
+| | `RunHttp` | | D | debug |
 | | `RunReport` | | D | write, debug |
 | | `RunUnitTests` | | D | debug |
 | Screen, GUI status, Smart Form, log | `GetScreen` | | D | write, debug |

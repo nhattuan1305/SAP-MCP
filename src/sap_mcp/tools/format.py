@@ -640,3 +640,97 @@ def badi(r: dict) -> str:
     lines.append("\nDetails of one implementation: GetBadi(<enhancement name>). "
                  "Code: GetSource(object_type='CLAS', name=<implementing class>).")
     return "\n".join(lines)
+
+
+def cds_dependencies(tree: dict, max_lines: int = 300) -> str:
+    """Cây thụt lề; node đã gặp được liệt kê lại nhưng không mở lại."""
+    lines: list[str] = []
+    seen: set[str] = set()
+
+    def walk(n: dict, depth: int) -> None:
+        key = n["name"].upper()
+        again = key in seen and n["children"]
+        rel = f"{n['relation']} " if n["relation"] else ""
+        lines.append(f"{'  ' * depth}{rel}{n['name']} ({n['type'] or '?'})"
+                     + (" [DCL]" if n.get("dcl") else "")
+                     + ("  [see above]" if again else ""))
+        if again:
+            return
+        seen.add(key)
+        for c in n["children"]:
+            walk(c, depth + 1)
+
+    walk(tree, 0)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines] + [f"... {len(lines) - max_lines} more line(s) not shown"]
+    return "\n".join(lines)
+
+
+def annotation_chain(items: list[dict], label: str, element: str) -> str:
+    if not items:
+        return (f"No annotations found for {label}. Check the entity and "
+                f"element names (element as written in the CDS).")
+
+    def line(i):
+        return f"  {i['name']} = {i['value']}   [{i['source']}]"
+
+    active = list(dict.fromkeys(line(i) for i in items if i["active"]))
+    # SAP lists a propagated value a second time as inactive (e.g. a data
+    # element label); only a value that differs is really overridden.
+    over = [x for x in dict.fromkeys(line(i) for i in items if not i["active"])
+            if x not in active]
+    out = [f"Annotations in effect on {label} ([source object]):", *active]
+    if over:
+        out += ["Overridden (not in effect):", *over]
+    if not element:
+        out.append("Entity-level only; pass element=<field> for a field's annotations.")
+    return "\n".join(out)
+
+
+def quick_fixes(found: list[dict], label: str, line: int) -> str:
+    if not found:
+        return (f"No quick fix at {label} line {line}. Pass column= on the "
+                f"faulty word, or source= with the code that has the error.")
+    return "\n".join(
+        [f"Quick fixes at {label} line {line} (apply=N runs one):"]
+        + [f"{i}. {p['name']} [{p['type']}]"
+           + (f"\n   {p['description']}" if p["description"] else "")
+           for i, p in enumerate(found, 1)])
+
+
+def users(hits: list[tuple], total: int, query: str, max_results: int) -> str:
+    if not hits:
+        return f"No user matches {query!r} ({total} users on the system)"
+    lines = [f"{u:<14} {n}" for u, n in hits[:max_results]]
+    if len(hits) > max_results:
+        lines.append(f"... {len(hits) - max_results} more; narrow the query")
+    return "\n".join(lines)
+
+
+def feed_catalog(feeds: list[dict], aliases: dict) -> str:
+    if not feeds:
+        return "No feeds offered by this system."
+    by_title = {v: k for k, v in aliases.items()}
+    lines = [f"ABAP feeds ({len(feeds)}); read one with ReadFeed(feed=<alias or title>):"]
+    for f in feeds:
+        alias = by_title.get(f["title"])
+        lines.append(f"  {f['title']}" + (f"  (alias: {alias})" if alias else ""))
+    return "\n".join(lines)
+
+
+def feed_entries(title: str, rows: list[dict], max_rows: int, entry: int,
+                 to_text) -> str:
+    if not rows:
+        return f"No entries in feed {title!r} for those filters."
+    if entry:
+        if not 1 <= entry <= len(rows):
+            return f"Error: entry {entry} out of range (1-{len(rows)} for those filters)"
+        e = rows[entry - 1]
+        return (f"{e['date']}  {e['author'] or '?'}  {e['title']}\n\n"
+                + (to_text(e["summary"]) or "(no text)"))
+    lines = [f"{title} ({len(rows)} entries, newest first; entry=N reads one in full):"]
+    for i, e in enumerate(rows[:max_rows], 1):
+        snippet = " ".join(to_text(e["summary"]).split())[:160]
+        lines.append(f"  {i:>2}. {e['date'][:19]}  {e['author'] or '?':<12}  {e['title']}"
+                     + (f"\n      {snippet}" if snippet else ""))
+    return "\n".join(lines)

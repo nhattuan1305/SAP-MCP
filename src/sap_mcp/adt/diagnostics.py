@@ -531,3 +531,33 @@ def sql_trace_state(session: AdtSession) -> dict:
     except Exception:  # noqa: BLE001 — thiếu link không phải lý do để hỏng tool
         pass
     return out
+
+
+SQL_STATE_TYPE = "application/vnd.sap.adt.perf.trace.state.v1+xml"
+
+
+def _set_tag(xml: str, tag: str, value: str) -> str:
+    """Đặt nội dung của <p:tag> (kể cả dạng rỗng <p:tag/>), giữ prefix SAP dùng."""
+    pattern = rf"<(\w+:)?{tag}\s*/>|<(\w+:)?{tag}>[^<]*</(?:\w+:)?{tag}>"
+
+    def repl(m):
+        prefix = m.group(1) or m.group(2) or ""
+        return f"<{prefix}{tag}>{html.escape(value)}</{prefix}{tag}>"
+    return re.sub(pattern, repl, xml)
+
+
+def set_sql_trace(session: AdtSession, on: bool, user: str = "") -> dict:
+    """Bật (cho một user) hoặc tắt SQL trace của ST05, trả trạng thái mới.
+
+    ADT chỉ bật/tắt được; bản ghi xem ở app Fiori mà sql_trace_state trỏ tới.
+    Đọc state rồi PUT lại đúng document đó, chỉ đổi sqlOn và traceUser (cách
+    ADT-MCP làm, đã chạy trên hệ thật)."""
+    who = (user or session.system.username).strip().upper() if on else ""
+    state = session.get(SQL_STATE, accept=SQL_STATE_TYPE,
+                        action="reading SQL trace state").text
+    body = _set_tag(_set_tag(state, "sqlOn", "true" if on else "false"),
+                    "traceUser", who)
+    session.put(SQL_STATE, body=body, content_type=SQL_STATE_TYPE,
+                accept=SQL_STATE_TYPE, stateful=False,
+                action=f"switching the SQL trace {'on' if on else 'off'}")
+    return sql_trace_state(session)

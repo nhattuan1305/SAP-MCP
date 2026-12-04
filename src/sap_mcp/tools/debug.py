@@ -356,6 +356,36 @@ def register(mcp, ctx: ToolContext, tool,
                 or "(class finished with no output)")
         return with_system(system, run)
 
+    @tool("RunHttp", group=GROUP)
+    def run_http(system: str, method: str, path: str, body: str = "",
+                 content_type: str = "", accept: str = "*/*",
+                 headers: dict[str, str] | None = None,
+                 max_chars: int = execute.HTTP_BODY_LIMIT) -> str:
+        """Send one HTTP request to the system (OData V2/V4 service, RAP action, ICF service) and return "HTTP <status> <type>" and the body.
+
+        Use to test a published service end to end, read an OData response
+        or $metadata, or reach code only an HTTP request runs (RAP
+        determinations, validations, actions). Runs in the background like
+        RunClass: a breakpoint in the code stops it, then DebuggerAttach.
+        Anything but GET changes real data: ask the user first.
+        Needs allow_debug and an HTTP connection (not RFC).
+
+        path: a path on the system with its query, e.g.
+        /sap/opu/odata/sap/ZDEMO_SRV/Items?$top=5&$format=json, or a RAP
+        action: POST /sap/opu/odata4/sap/<srvb>/srvd/sap/<srvd>/0001/<Set>(<key>)/SAP__self.<Action>
+        with body="{}", content_type="application/json", headers={"If-Match": "*"}.
+        sap-client is added; the CSRF token is fetched from the service.
+        The body is cut at max_chars (e.g. 60000 for a whole $metadata).
+        """
+        def run(sys_obj):
+            limit = manager.exec_timeout(sys_obj)
+            return execute_in_background(
+                system, sys_obj, "RunHttp",
+                lambda s: execute.run_http(s, method, path, body,
+                                           content_type, accept, headers,
+                                           timeout=limit, max_chars=max_chars))
+        return with_system(system, run)
+
     @tool("RunReport", group=GROUP)
     def run_report(system: str, name: str, parameters: dict | None = None,
                    variant: str = "",

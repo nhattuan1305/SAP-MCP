@@ -9,7 +9,8 @@ from sap_mcp.transport.pool import SessionPool
 
 FOCUSED = {"WriteSource", "EditSource", "Activate", "ActivatePackage",
            "CreatePackage", "GetInactiveObjects", "LockObject", "UnlockObject",
-           "DeleteObject", "PublishServiceBinding", "WriteBadiImplementation"}
+           "DeleteObject", "PublishServiceBinding", "WriteBadiImplementation",
+           "QuickFix"}
 EXPERT = {"CreateObject", "UpdateSource"}
 
 LOCK_OK = b"""<?xml version="1.0"?><asx:abap xmlns:asx="http://www.sap.com/abapxml">

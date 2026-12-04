@@ -153,7 +153,7 @@ một report treo sẽ giữ một work process của SAP rất lâu mà không 
 | `SAP_MCP_SYSTEMS` | `./systems.json` | Đường dẫn file cấu hình, nhận `~`. Server tự nạp lại khi file đổi. Plugin dùng `~/.sap-mcp/systems.json` |
 | `SAP_MCP_TRANSPORT` | `http` | `stdio` để MCP client tự bật server, không có web admin (xem README) |
 | `SAP_MCP_PORT` | `8766` | Cổng HTTP |
-| `SAP_MCP_MODE` | `focused` | `focused` (78 tool) hoặc `expert` (91 tool) |
+| `SAP_MCP_MODE` | `focused` | `focused` (85 tool) hoặc `expert` (98 tool) |
 | `SAP_MCP_DISABLED_GROUPS` | (trống) | Tắt nhóm tool, ví dụ `C` hoặc `C,D,P` |
 | `SAP_MCP_HOST` | `127.0.0.1` | `0.0.0.0` để máy khác trong LAN dùng được, bắt buộc kèm `SAP_MCP_TOKEN` |
 | `SAP_MCP_TOKEN` | (trống) | Máy khác phải gửi `Authorization: Bearer <token>` |

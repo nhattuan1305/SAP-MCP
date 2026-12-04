@@ -9,6 +9,7 @@ CẢNH BÁO: classrun trả HTTP 200 kể cả khi thất bại, lỗi nằm tro
 text thuần. Đây là ngoại lệ duy nhất của mô hình lỗi trong dự án.
 """
 import re
+import urllib.parse
 
 from ..transport.errors import AdtError
 from ..transport.session import AdtSession
@@ -111,3 +112,80 @@ def run_unit_tests(session: AdtSession, object_type: str, name: str,
                     "ok": not failed,
                     "message": "; ".join(texts)})
     return out
+
+
+# --- RunHttp: một request HTTP bất kỳ tới hệ (OData, RAP action, ICF) ---
+
+HTTP_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
+# Các header này mang hoặc điều khiển session ABAP của kênh: để người gọi đặt
+# thì cướp được hoặc giết session đó.
+_RESERVED_HEADERS = ("cookie", "authorization", "x-csrf-token",
+                     "x-sap-adt-sessiontype")
+# Một collection OData hay trang lỗi HTML dài cả MB, rơi hết vào context agent.
+HTTP_BODY_LIMIT = 20000
+_TEXT_TYPES = ("text", "json", "xml", "javascript")
+# Token CSRF hỏi ở gốc service, không ở path của request: GET lên URL của một
+# action là lỗi, và trang lỗi không chắc có token.
+_SERVICE_ROOT = re.compile(
+    r"^(/sap/opu/odata4/.+?/\d{4}/|/sap/opu/odata/[^/]+/[^/?]+/)",
+    re.IGNORECASE)
+
+
+def _token_path(path: str) -> str:
+    m = _SERVICE_ROOT.match(path)
+    return m.group(1) if m else path
+
+
+def run_http(session: AdtSession, method: str, path: str, body: str = "",
+             content_type: str = "", accept: str = "*/*",
+             headers: dict | None = None, timeout: float | None = None,
+             max_chars: int = HTTP_BODY_LIMIT) -> str:
+    """Gửi một request tới hệ, trả 'HTTP <status> <type>' và body (cắt ở
+    max_chars). Status lỗi được trả về chứ không ném: lỗi OData hay trang lỗi
+    ABAP chính là thứ người gọi cần đọc."""
+    verb = (method or "").strip().upper()
+    if verb not in HTTP_METHODS:
+        raise ValueError(f"invalid method {method!r} (valid: {', '.join(HTTP_METHODS)})")
+    target = (path or "").strip()
+    # URL đầy đủ hay //host sẽ mang cookie của session này sang host khác.
+    if not target.startswith("/") or target.startswith("//"):
+        raise ValueError(f"path must be a path on the system starting with '/', got {path!r}")
+    if session.system.rfc_sysnr:
+        raise ValueError("RunHttp needs an HTTP connection: over RFC only ADT "
+                         "paths (/sap/bc/adt/...) are reachable")
+    extra = dict(headers or {})
+    reserved = [k for k in extra if k.strip().lower() in _RESERVED_HEADERS]
+    if reserved:
+        raise ValueError(f"header {reserved[0]!r} is managed by the server")
+    # httpx thay cả query của URL bằng params, nên query phải đi qua params.
+    route, _, query = target.partition("?")
+    params = dict(urllib.parse.parse_qsl(query, keep_blank_values=True))
+    action = f"{verb} {route[:60]}"
+    if verb not in ("GET", "HEAD"):
+        root = _token_path(route)
+        probe = session.request("GET", root,
+                                params=params if root == route else None,
+                                headers={"X-CSRF-Token": "fetch"},
+                                check=False, action=action)
+        token = probe.headers.get("x-csrf-token", "")
+        if token:
+            extra["X-CSRF-Token"] = token
+    resp = session.request(verb, route, accept=accept or "*/*",
+                           body=body or None, content_type=content_type or None,
+                           params=params, headers=extra, check=False,
+                           timeout=timeout, action=action)
+    if 300 <= resp.status_code < 400 or b"SAMLRequest" in resp.content:
+        raise AdtError(resp.status_code, "", "redirected to a login page: the "
+                       "service needs another logon (SSO) or the session expired",
+                       session.system.name, action)
+    ctype = resp.headers.get("content-type", "").split(";")[0].strip()
+    head = f"HTTP {resp.status_code} {ctype}".rstrip()
+    if not resp.content:
+        return f"{head}\n(empty body)"
+    if ctype and not any(t in ctype for t in _TEXT_TYPES):
+        return f"{head}\n({len(resp.content)} bytes of binary content)"
+    text = resp.text
+    limit = max_chars if max_chars and max_chars > 0 else HTTP_BODY_LIMIT
+    if len(text) > limit:
+        text = f"{text[:limit]}\n… cut at {limit} of {len(text)} chars (raise max_chars for more)"
+    return f"{head}\n{text}"

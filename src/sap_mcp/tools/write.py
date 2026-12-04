@@ -1,5 +1,5 @@
-from ..adt import (crud, deletion, devtools, edit, enhancements, servicebinding,
-                   source as source_mod, uri)
+from ..adt import (crud, deletion, devtools, edit, enhancements, quickfix,
+                   servicebinding, source as source_mod, uri)
 from ..config.safety import check_write, gate_name
 from ..transport.errors import AdtError
 from . import format as fmt
@@ -71,6 +71,35 @@ def register(mcp, ctx: ToolContext, tool) -> None:
         return call(ctx, system, lambda s: edit.edit_source(
             s, object_type, name, old, new, transport, activate, parent,
             include))
+
+    @tool("QuickFix")
+    def quick_fix(system: str, object_type: str, name: str, line: int,
+                  column: int | None = None, apply: int = 0,
+                  source: str | None = None, transport: str | None = None,
+                  activate: bool = True, parent: str | None = None,
+                  include: str | None = None) -> str:
+        """List SAP's quick fixes (Eclipse Ctrl+1) at a line of an object's source, or apply one: SAP computes the edits, they are written to every object they touch and activated.
+
+        Use after a syntax error or warning, e.g. an undeclared variable, a
+        method declared but not implemented, a missing RAP handler method:
+        SAP's own fix is safer than guessing. apply=0 (default) only lists;
+        apply=N runs the N-th listed fix and needs allow_write.
+        column: on the faulty word; empty tries every word on the line.
+        source: the code to evaluate instead of the saved source, e.g. the
+        WriteSource attempt that failed the syntax check; on apply, the
+        fixed version of it is written. include (CLAS): e.g. implementations.
+        """
+        def run(s):
+            if apply:
+                return quickfix.apply(s, object_type, name, line, apply,
+                                      column, parent, include, source,
+                                      transport, activate)
+            label = f"{uri.kind(object_type).code} {name.upper()}" + (
+                f" include {include}" if include else "")
+            found = quickfix.proposals(s, object_type, name, line, column,
+                                       parent, include, source)[2]
+            return fmt.quick_fixes(found, label, line)
+        return call(ctx, system, run)
 
     @tool("Activate")
     def activate(system: str, object_type: str, name: str,

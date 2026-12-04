@@ -134,17 +134,29 @@ class AdtSession:
                 content_type: str | None = None, stateful: bool = False,
                 params: dict | None = None, action: str = "",
                 check: bool = True,
-                timeout: float | None = None) -> httpx.Response:
-        """Gửi một request ADT. Ném AdtError khi lỗi (trừ khi check=False)."""
+                timeout: float | None = None,
+                headers: dict | None = None,
+                bare: bool = False) -> httpx.Response:
+        """Gửi một request ADT. Ném AdtError khi lỗi (trừ khi check=False).
+
+        headers: thêm vào (và đè lên) header ADT, cho RunHttp gọi service
+        ngoài ADT với token CSRF của chính service đó.
+        bare: không có query string, client và language đi bằng header. Vài
+        handler hỏng khi có query bất kỳ (proposal của quick fix dump với
+        NULL reference, ghi nhận trong ADT-MCP)."""
         needs_token = self._csrf and method.upper() not in ("GET", "HEAD")
         token = self._token_or_fetch(action, stateful) if needs_token else None
         content = body.encode("utf-8") if isinstance(body, str) else body
 
         def send(tok):
             kwargs = {"timeout": timeout} if timeout is not None else {}
+            head = self._headers(accept, content_type, stateful, tok)
+            if bare:
+                head.update({"sap-client": self.system.client,
+                             "sap-language": self.system.language})
             return self._client.request(
-                method, path, params=self._params(params),
-                headers=self._headers(accept, content_type, stateful, tok),
+                method, path, params=None if bare else self._params(params),
+                headers={**head, **(headers or {})},
                 content=content, **kwargs)
 
         try:

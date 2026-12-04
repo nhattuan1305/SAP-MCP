@@ -1,4 +1,5 @@
 from ..adt import diagnostics as diag
+from ..adt import feeds
 from . import format as fmt
 from ._registry import ToolContext, call, require_debug, resolve_system, guard
 
@@ -143,3 +144,53 @@ def register(mcp, ctx: ToolContext, tool) -> None:
         """
         return call(ctx, system,
                     lambda s: fmt.sql_trace_state(diag.sql_trace_state(s)))
+
+    @tool("SetSQLTrace", group=GROUP)
+    def set_sql_trace(system: str, on: bool, user: str = "") -> str:
+        """Switch the ST05 SQL trace on (for one user) or off; returns the new trace state and the link to the records.
+
+        Use when the user wants the SQL statements a transaction or app
+        really sends (Fiori app, SAP GUI transaction, RFC), which StartTrace
+        cannot reach. Switch it off again right after: a running ST05 trace
+        slows down the application server. Prefer StartTrace + GetTrace for
+        one ABAP program run from here. Needs allow_debug.
+        user: whose statements to record; empty = the logged-on user.
+        The records are read in the Fiori app the reply links (not over ADT).
+        """
+        return with_debug(system, lambda s: fmt.sql_trace_state(
+            diag.set_sql_trace(s, on, user)))
+
+    @tool("ReadFeed", group=GROUP)
+    def read_feed(system: str, feed: str = "", since: str = "",
+                  user: str = "", text: str = "", max_rows: int = 30,
+                  entry: int = 0) -> str:
+        """Read an ABAP feed of the system, newest first: SAP Gateway error log, ABAP system messages, URI creation errors, event enablement errors and the other feeds Eclipse's Feed Reader offers. Empty feed lists the feeds available.
+
+        Use when an OData or Fiori call fails ("check the gateway log",
+        /IWFND/ERROR_LOG), or to read system messages. Prefer ListDumps and
+        GetDump for short dumps, GetAppLog for SLG1.
+        feed: alias (gateway_log, system_messages, uri_errors, event_log,
+        atc, contract_violations) or part of the feed title.
+        since: date YYYY-MM-DD. user/text: contains filters on the author
+        and on title or text. entry=N returns the N-th listed entry in full.
+        """
+        def run(s):
+            available = feeds.catalog(s)
+            if not feed.strip():
+                return fmt.feed_catalog(available, feeds.ALIASES)
+            match = feeds.find(available, feed)
+            if match is None:
+                return (f"Error: unknown feed {feed!r}. Aliases: "
+                        f"{', '.join(sorted(feeds.ALIASES))}. Available: "
+                        + "; ".join(f["title"] for f in available))
+            rows = feeds.entries(s, match["href"])
+            day = diag.parse_date(since, "since")
+            rows = [r for r in rows
+                    if (not user or user.lower() in r["author"].lower())
+                    and (not text or text.lower() in
+                         (r["title"] + " " + r["summary"]).lower())
+                    and r["date"][:10].replace("-", "") >= day]
+            rows.sort(key=lambda r: r["date"], reverse=True)
+            return fmt.feed_entries(match["title"], rows, max(1, int(max_rows)),
+                                    entry, diag.html_to_text)
+        return call(ctx, system, run)

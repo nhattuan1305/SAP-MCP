@@ -51,8 +51,13 @@ Common workflows:
 - Who calls this object: FindReferences. If nothing calls it but the code still
   runs → it may be called dynamically: FindExitRegistrations (BTE, BAdI, customer exit).
 - Program errors: ListDumps → GetDump.
+- Syntax error SAP can fix itself (undeclared variable, unimplemented method,
+  missing RAP handler): QuickFix lists SAP's fixes, QuickFix(apply=N) writes one.
 - RAP service: WriteSource the DDLS, BDEF, SRVD (DCLS for access control) →
-  CreateObject SRVB (expert mode) → Activate → PublishServiceBinding.
+  CreateObject SRVB (expert mode) → Activate → PublishServiceBinding →
+  RunHttp to call it; on an OData error read ReadFeed('gateway_log').
+- CDS: GetCdsDependencies for the tables behind a view, GetAnnotationChain for
+  where a field's label or UI annotation comes from.
 - Clean core (S/4HANA Private Cloud, ABAP Cloud): GetApiReleaseState says whether
   a table, CDS view, class or function module is released (C1) and names its
   successor. Extend standard code through a BAdI, not a modification:
