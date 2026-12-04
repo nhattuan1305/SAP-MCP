@@ -30,8 +30,11 @@ GetSource(system, object_type='', name='', parent=None, include=None,
 
 - `uri`: the uri in `[ ]` from `SearchObject` / `GetPackage` / version list.
   Replaces `object_type` + `name`.
-- `object_type`: PROG, CLAS, INTF, INCL, FUNC, DDLS, DDLX, BDEF, SRVD, DCLS,
-  TABL, STRU, ENHO.
+- `object_type`: PROG, CLAS, INTF, INCL, FUNC, FUGR, DDLS, DDLX, BDEF, SRVD,
+  DCLS, TABL, STRU, ENHO. FUGR reads the group's main program
+  (`SAPL<group>`, a list of `INCLUDE` lines). A function group include
+  (`LZDEMOTOP`, `LZDEMOF01`) is read as INCL; the server finds its group from
+  the name.
 - `parent`: function group for FUNC. Leave empty and the server looks it up
   in TFDIR.
 - `include`: CLAS only. `definitions`, `implementations`, `macros`,
@@ -51,8 +54,8 @@ GetSource("DEV", "PROG", "ZDEMO_REPORT", around="SELECT", context=5)
 
 - Only the full source may go to `WriteSource` / `UpdateSource`. Writing a
   window back deletes the rest of the object.
-- FUGR and VIEW have no readable source and return an error. Use
-  `GetFunctionGroup` for a group's modules.
+- VIEW has no readable source and returns an error. Use `GetFunctionGroup`
+  for a group's modules.
 - ENHO reads source-code (hook) enhancements only, not BAdI implementations.
 - Use a window on big objects: it saves context and gives the line numbers
   `SetBreakpoint` needs.

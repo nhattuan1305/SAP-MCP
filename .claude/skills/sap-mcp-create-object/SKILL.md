@@ -40,7 +40,9 @@ CreateObject(system, object_type, name, package, description="",
 - `service_definition`: required for SRVB.
 - `binding_version`: SRVB only, `V2` or `V4` (OData version). The binding
   is created as a UI binding.
-- `parent`: the function group, for FUNC.
+- `parent`: the function group, for FUNC and FUGR/I (function group
+  include). INCL `LZDEMOF01` is created as FUGR/I of group `ZDEMO` without
+  `parent`.
 
 ## Example
 

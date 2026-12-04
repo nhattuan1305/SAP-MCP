@@ -38,8 +38,9 @@ GetFunctionGroup("DEV", "ZDEMO_FG")
 ## Gotchas
 
 - A missing group gives `function group X not found`, not an empty list.
-- `GetSource` cannot read a FUGR as a whole (it has no single source). Read
-  the modules or includes one by one.
+- `GetSource` with FUGR reads only the main program (`SAPL<group>`, its
+  `INCLUDE` lines). Read the modules or includes (INCL `L<group>TOP`,
+  `L<group>F01`) one by one.
 
 ## Related
 

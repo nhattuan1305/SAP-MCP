@@ -148,6 +148,8 @@ def class_sources(session: AdtSession, class_name: str) -> dict[str, str]:
 def object_package(session: AdtSession, object_type: str, name: str,
                    parent: str | None = None) -> str | None:
     """Package chứa object, đọc từ adtcore:packageRef. None nếu không lấy được."""
+    object_type, name, parent = uri.function_group_target(object_type, name,
+                                                          parent)
     code = uri.kind(object_type).code
     try:
         # FUNC and INCL metadata carry no packageRef (measured on DEV, 758);
@@ -155,10 +157,11 @@ def object_package(session: AdtSession, object_type: str, name: str,
         if code == "FUNC":
             return _tadir_package(session, "FUGR",
                                   parent or function_group_of(session, name))
+        if code == "FUGR/I":
+            return _tadir_package(session, "FUGR",
+                                  parent or uri.include_group(name) or "")
         if code == "INCL":
-            group = _include_group(name)
-            return (_tadir_package(session, "PROG", name)
-                    or (group and _tadir_package(session, "FUGR", group)))
+            return _tadir_package(session, "PROG", name)
         resp = session.get(uri.root_path(object_type, name, parent))
     except (AdtError, ValueError):
         return None
@@ -177,13 +180,6 @@ def _tadir_package(session: AdtSession, obj: str, name: str) -> str | None:
     if not rows:
         return None
     return rows[0][0].strip() or None
-
-
-def _include_group(include: str) -> str | None:
-    """Function group of an include named L<group><3 chars> or /NS/L<group>..."""
-    m = re.fullmatch(r"(/[A-Z0-9_]+/)?L([A-Z0-9_]+)[A-Z0-9_$]{3}",
-                     include.strip().upper())
-    return f"{m.group(1) or ''}{m.group(2)}" if m else None
 
 
 def object_structure(session: AdtSession, class_name: str) -> list[dict]:

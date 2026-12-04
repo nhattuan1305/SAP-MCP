@@ -240,7 +240,8 @@ def register(mcp, ctx: ToolContext, tool) -> None:
         service_definition and binding_version V2 or V4). Prefer WriteSource,
         which creates the object and writes its source in one call.
         transport is required for a non-local package; parent = function
-        group of a FUNC."""
+        group of a FUNC or FUGR/I (function group include; INCL L<group>F01
+        is created there automatically)."""
         def run(session):
             gate = check_write(session.system, package, name, transport,
                                enforce_transport=True)

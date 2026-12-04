@@ -30,6 +30,26 @@ def test_function_group_root():
     assert uri.root_path("FUGR", "zfg") == "/sap/bc/adt/functions/groups/ZFG"
 
 
+def test_function_group_main_program_has_source():
+    assert uri.source_path("FUGR", "zfg") == \
+        "/sap/bc/adt/functions/groups/ZFG/source/main"
+
+
+@pytest.mark.parametrize("code,name,parent,path", [
+    # SAP refuses L.../SAPL... under programs/: route them to the group.
+    ("INCL", "lzfg_demof01", None,
+     "/sap/bc/adt/functions/groups/ZFG_DEMO/includes/LZFG_DEMOF01"),
+    ("FUGR/I", "LZFGTOP", "ZFG",
+     "/sap/bc/adt/functions/groups/ZFG/includes/LZFGTOP"),
+    ("INCL", "SAPLZFG", None, "/sap/bc/adt/functions/groups/ZFG"),
+    ("PROG", "SAPLZFG", None, "/sap/bc/adt/functions/groups/ZFG"),
+    ("INCL", "ZDEMO_INCL", None, "/sap/bc/adt/programs/includes/ZDEMO_INCL"),
+    ("PROG", "LZFGTOP", None, "/sap/bc/adt/programs/programs/LZFGTOP"),
+])
+def test_function_group_programs_use_group_paths(code, name, parent, path):
+    assert uri.root_path(code, name, parent) == path
+
+
 def test_class_include_path():
     assert uri.class_include_path("zcl_a", "testclasses") == \
         "/sap/bc/adt/oo/classes/ZCL_A/includes/testclasses"

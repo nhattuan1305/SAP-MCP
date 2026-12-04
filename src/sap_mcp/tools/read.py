@@ -35,9 +35,11 @@ def register(mcp, ctx: ToolContext, tool) -> None:
         for one symbol, GrepObjects to find text across objects,
         GetTableStructure for the columns of a table or view.
 
-        object_type: PROG/CLAS/INTF/INCL/FUNC/DDLS/DDLX/BDEF/SRVD/DCLS/TABL/STRU/ENHO
-        (ENHO = source-code enhancements only, not BAdI implementations).
-        FUGR and VIEW have no source: use GetFunctionGroup / GetTableStructure.
+        object_type: PROG/CLAS/INTF/INCL/FUNC/FUGR/DDLS/DDLX/BDEF/SRVD/DCLS/TABL/STRU/ENHO
+        (ENHO = source-code enhancements only, not BAdI implementations;
+        FUGR = the group's main program SAPL<group>). Function group includes
+        (L<group>TOP, L<group>F01) are read as INCL. VIEW has no source:
+        use GetTableStructure.
         Unknown type: call SearchObject first.
         parent: function group of a FUNC (empty = looked up automatically).
         include (CLAS only): definitions|implementations|macros|testclasses.

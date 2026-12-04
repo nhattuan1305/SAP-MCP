@@ -241,9 +241,8 @@ def test_grep_package_honours_max_objects():
 
 
 def test_grep_package_skips_types_without_source():
-    """FUGR không có source riêng (nó là container của function module) —
-    NO_SOURCE_PREFIXES cũ thiếu FUGR nên trước fix, grep_package sẽ vẫn gửi
-    một GET /source/main thừa cho nó và bị AdtError nuốt âm thầm."""
+    """DTEL/DEVC không có source: grep_package không được gửi GET
+    /source/main thừa cho chúng."""
     get_requests = []
 
     def handler(request):
@@ -252,7 +251,7 @@ def test_grep_package_skips_types_without_source():
         if request.method == "POST":
             return httpx.Response(200, content=nodes(
                 node("ZCL_A", "CLAS/OC", "/sap/bc/adt/oo/classes/zcl_a"),
-                node("ZFUGR_A", "FUGR/F", "/sap/bc/adt/functions/groups/zfugr_a"),
+                node("ZDTEL_A", "DTEL/DE", "/sap/bc/adt/ddic/dataelements/zdtel_a"),
                 node("ZPKG_A", "DEVC/K", "/sap/bc/adt/packages/zpkg_a")))
         get_requests.append(str(request.url))
         return httpx.Response(200, text="WRITE 'target'.")

@@ -19,8 +19,8 @@ of errors and warnings with line numbers.
 ## When not to use
 
 - Code quality, performance, naming, unit tests → `RunATC`.
-- Types without source (DTEL, DOMA, VIEW, FUGR) → they return an error;
-  check the function modules or includes instead of a FUGR.
+- Types without source (DTEL, DOMA, VIEW) → they return an error. FUGR
+  checks the group's main program `SAPL<group>`.
 
 ## Call
 

@@ -38,6 +38,8 @@ EditSource(system, object_type, name, old, new, transport=None,
   on.
 - `parent`: function group for FUNC. `include`: class include, as in
   `WriteSource`.
+- Function group include: INCL `LZDEMOF01`. Main program of group `ZDEMO`:
+  FUGR `ZDEMO` (or INCL/PROG `SAPLZDEMO`).
 
 ## Example
 

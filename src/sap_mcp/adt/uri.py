@@ -44,9 +44,12 @@ KINDS: dict[str, ObjectKind] = {
     "INCL": _k("INCL", "PROG/I", "programs/includes"),
     "CLAS": _k("CLAS", "CLAS/OC", "oo/classes"),
     "INTF": _k("INTF", "INTF/OI", "oo/interfaces"),
-    "FUGR": _k("FUGR", "FUGR/F", "functions/groups", source=False),
+    # source/main of a FUGR is its main program SAPL<group>.
+    "FUGR": _k("FUGR", "FUGR/F", "functions/groups"),
     "FUNC": _k("FUNC", "FUGR/FF", "functions/groups",
                parent="function_group", child_segment="fmodules"),
+    "FUGR/I": _k("FUGR/I", "FUGR/I", "functions/groups",
+                 parent="function_group", child_segment="includes"),
     # Measured on DEV (758): these collections answer 406 to "application/*".
     "DDLS": _k("DDLS", "DDLS/DF", "ddic/ddl/sources",
                content_type="application/vnd.sap.adt.ddlSource+xml"),
@@ -119,8 +122,36 @@ def kind(object_type: str) -> ObjectKind:
     return KINDS[code]
 
 
+def include_group(include: str) -> str | None:
+    """Function group of an include named L<group><3 chars> or /NS/L<group>..."""
+    m = re.fullmatch(r"(/[A-Z0-9_]+/)?L([A-Z0-9_]+)[A-Z0-9_$]{3}",
+                     (include or "").strip().upper())
+    return f"{m.group(1) or ''}{m.group(2)}" if m else None
+
+
+def main_program_group(program: str) -> str | None:
+    """Function group of a main program SAPL<group> or /NS/SAPL<group>."""
+    m = re.fullmatch(r"(/[A-Z0-9_]+/)?SAPL([A-Z0-9_]+)",
+                     (program or "").strip().upper())
+    return f"{m.group(1) or ''}{m.group(2)}" if m else None
+
+
+def function_group_target(object_type: str, name: str,
+                          parent: str | None = None) -> tuple[str, str, str | None]:
+    """INCL L<group>xxx -> (FUGR/I, name, group); PROG/INCL SAPL<group> ->
+    (FUGR, group, None). SAP reserves L.../SAPL... for function groups and
+    refuses them under programs/ ("Program names L... are reserved")."""
+    code = kind(object_type).code
+    if code in ("PROG", "INCL") and (group := main_program_group(name)):
+        return "FUGR", group, None
+    if code == "INCL" and (group := include_group(name)):
+        return "FUGR/I", name, group
+    return object_type, name, parent
+
+
 def root_path(object_type: str, name: str, parent: str | None = None) -> str:
     """Đường dẫn gốc của object (không có /source/main) — dùng cho lock/activate."""
+    object_type, name, parent = function_group_target(object_type, name, parent)
     k = kind(object_type)
     obj = (name or "").strip().upper()
     if not obj:
@@ -141,7 +172,7 @@ def root_path(object_type: str, name: str, parent: str | None = None) -> str:
 
 def source_path(object_type: str, name: str, parent: str | None = None) -> str:
     """Đường dẫn source chính của object."""
-    k = kind(object_type)
+    k = kind(function_group_target(object_type, name, parent)[0])
     if not k.source_path:
         raise ValueError(f"{k.code} has no directly readable source")
     return root_path(object_type, name, parent) + k.source_path

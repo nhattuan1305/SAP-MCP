@@ -24,6 +24,8 @@ CREATE_ROOTS = {
              'xmlns:group="http://www.sap.com/adt/functions/groups"'),
     "FUNC": ("fmodule:abapFunctionModule",
              'xmlns:fmodule="http://www.sap.com/adt/functions/fmodules"'),
+    "FUGR/I": ("finclude:abapFunctionGroupInclude",
+               'xmlns:finclude="http://www.sap.com/adt/functions/fincludes"'),
     "DDLS": ("ddl:ddlSource",
              'xmlns:ddl="http://www.sap.com/adt/ddic/ddlsources"'),
     "DDLX": ("ddlx:ddlxSource",
@@ -126,7 +128,8 @@ def is_unlocked(session: AdtSession, object_type: str, name: str,
 def build_creation_body(object_type: str, name: str, package: str,
                         description: str, language: str = "EN",
                         service_definition: str | None = None,
-                        binding_version: str = "V2") -> str:
+                        binding_version: str = "V2",
+                        parent: str | None = None) -> str:
     """Payload XML tạo object mới."""
     k = uri.kind(object_type)
     if not k.creatable:
@@ -164,6 +167,11 @@ def build_creation_body(object_type: str, name: str, package: str,
                  f'srvb:version={quoteattr(version)} srvb:category="0">'
                  f'<srvb:implementation adtcore:name={quoteattr(obj)}/>'
                  f'</srvb:binding>\n')
+    if k.code == "FUGR/I" and parent:
+        group = parent.strip().upper()
+        extra = (f'  <adtcore:containerRef adtcore:name={quoteattr(group)} '
+                 f'adtcore:type="FUGR/F" adtcore:uri='
+                 f'{quoteattr(uri.root_path("FUGR", group))}/>\n')
     body = (f'{head}>\n'
             f'  <adtcore:packageRef adtcore:name={quoteattr(pkg)}/>\n'
             f'{extra}</{root}>')
@@ -175,13 +183,16 @@ def create(session: AdtSession, object_type: str, name: str, package: str,
            service_definition: str | None = None,
            binding_version: str = "V2", parent: str | None = None) -> None:
     """Tạo shell của object (chưa có source)."""
+    object_type, name, parent = uri.function_group_target(object_type, name,
+                                                          parent)
     k = uri.kind(object_type)
     body = build_creation_body(k.code, name, package, description,
                                session.system.language, service_definition,
-                               binding_version)
+                               binding_version, parent)
     path = f"{uri.ADT}/{k.collection}"
     if k.parent_param:
-        path = f"{uri.ADT}/{k.collection}/{(parent or '').upper()}/fmodules"
+        path = (f"{uri.ADT}/{k.collection}/{(parent or '').upper()}"
+                f"/{k.child_segment}")
     params = {"corrNr": transport} if transport else None
     # DDIC collections answer 406 unless Accept equals their own content type.
     accept = k.content_type if k.code in DDIC_STRICT_ACCEPT else "application/xml"

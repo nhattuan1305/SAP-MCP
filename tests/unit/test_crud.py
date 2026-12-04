@@ -162,6 +162,27 @@ def test_create_posts_to_collection_with_transport():
     assert "ZCL_A" in seen["body"]
 
 
+@pytest.mark.parametrize("code,parent", [("INCL", None), ("FUGR/I", "ZFG")])
+def test_create_function_group_include_posts_under_the_group(code, parent):
+    """SAP refuses L... under programs/includes ("Program names L... are
+    reserved"); the include is created in its function group."""
+    seen = {}
+
+    def handler(request):
+        if csrf(request):
+            return httpx.Response(200, headers={"x-csrf-token": "T"})
+        seen["url"] = str(request.url)
+        seen["body"] = request.content.decode()
+        return httpx.Response(201)
+
+    crud.create(sess(handler), code, "lzfgf01", "$TMP", "d", parent=parent)
+    assert "/sap/bc/adt/functions/groups/ZFG/includes" in seen["url"]
+    assert "finclude:abapFunctionGroupInclude" in seen["body"]
+    assert 'adtcore:type="FUGR/I"' in seen["body"]
+    assert ('adtcore:uri="/sap/bc/adt/functions/groups/ZFG"'
+            in seen["body"])
+
+
 @pytest.mark.parametrize("code,ct", [
     ("TABL", "application/vnd.sap.adt.tables.v2+xml"),
     ("STRU", "application/vnd.sap.adt.structures.v2+xml"),

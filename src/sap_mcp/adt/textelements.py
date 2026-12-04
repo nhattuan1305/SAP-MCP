@@ -17,6 +17,7 @@ SYMBOL_MAX = 132
 
 
 def _target(object_type: str, name: str) -> tuple[str, str]:
+    object_type, name, _ = uri.function_group_target(object_type, name)
     code = uri.kind(object_type).code
     if code not in COLLECTIONS:
         raise ValueError(f"text elements are supported for PROG, CLAS and "

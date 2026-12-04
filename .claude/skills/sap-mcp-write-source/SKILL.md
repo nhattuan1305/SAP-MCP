@@ -39,9 +39,14 @@ WriteSource(system, object_type, name, source, package=None, transport=None,
   `require_transport` is on. Get one from `ListTransports` or
   `CreateTransport`.
 - `parent`: the function group, for FUNC.
-- Source-based types: PROG, INCL, CLAS, INTF, FUNC, TABL and STRU (DDL
-  source, `define table ...`), DDLS, DDLX, BDEF, SRVD, DCLS (CDS access
-  control, `define role ...`).
+- Source-based types: PROG, INCL, CLAS, INTF, FUNC, FUGR (main program
+  `SAPL<group>`), TABL and STRU (DDL source, `define table ...`), DDLS, DDLX,
+  BDEF, SRVD, DCLS (CDS access control, `define role ...`).
+- Function group include (forms, PBO/PAI modules): INCL with the SAP name
+  `L<group><3 chars>`, e.g. `LZDEMOF01` for group `ZDEMO`. The server creates
+  it inside the group. Then add `INCLUDE lzdemof01.` to the main program with
+  `EditSource("DEV", "FUGR", "ZDEMO", ...)`, otherwise the include is not
+  compiled. Writing INCL or PROG `SAPLZDEMO` also goes to the main program.
 - `include`: CLAS only; `main`, `definitions`, `implementations`, `macros`,
   `testclasses`. A missing include (e.g. test classes) is created first.
 - `description`: used only on create; default `<TYPE> <NAME>`.
@@ -60,8 +65,9 @@ WriteSource("DEV", "PROG", "ZDEMO_REPORT", "REPORT zdemo_report.\nWRITE 'Hi'.", 
 - A new object whose write or activation fails is deleted again. An existing
   object whose activation fails keeps the new source as an inactive version.
 - SAP standard and SAP-reserved namespaces are always refused; only `Z*`,
-  `Y*`, `$*` and customer `/XXX/` names pass. If `write_objects` is set, the
-  name must match it too.
+  `Y*`, `$*`, customer `/XXX/` names and the includes and main program of a
+  customer function group (`LZ*`, `LY*`, `SAPLZ*`, `SAPLY*`) pass. If
+  `write_objects` is set, the name must match it too.
 - A result with "lock could NOT be released" → call `UnlockObject`.
 
 ## Related
