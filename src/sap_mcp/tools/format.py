@@ -1,3 +1,5 @@
+import re
+
 from ..config.registry import System
 
 
@@ -331,7 +333,9 @@ def db_accesses(result: dict) -> str:
     return "\n".join(lines)
 
 
-def sql_trace_state(state: dict) -> str:
+def sql_trace_state(state: dict, switched: bool = False) -> str:
+    """switched: the state right after SetSQLTrace, which switches every
+    application server, so the other servers are not someone else's trace."""
     on = [name for name, active in (state.get("types") or {}).items() if active]
     lines = [f"SQL trace on {state.get('instance') or '(unknown)'}"
              f" ({state.get('host','')})",
@@ -343,10 +347,11 @@ def sql_trace_state(state: dict) -> str:
         lines.append(f"  last changed by: {state.get('changed_by') or '(unknown)'}"
                      f" at {state.get('changed_at','')}")
     for other in state.get("others_on") or []:
-        lines.append(f"  also on, other application server {other}")
+        lines.append(f"  also switched on, application server {other}" if switched
+                     else f"  also on, other application server {other}")
     if on or state.get("others_on"):
-        lines.append("  ⚠ a running trace slows down the whole system: turn it off "
-                     "in ST05 when no longer needed")
+        lines.append("  ⚠ a running trace slows down the whole system: switch it "
+                     "off with SetSQLTrace(on=False) when no longer needed")
     if state.get("ui"):
         lines.append(f"\nTrace records are not served over ADT REST on "
                      f"NetWeaver 758. View them at:\n  {state['ui']}")
@@ -707,13 +712,12 @@ def users(hits: list[tuple], total: int, query: str, max_results: int) -> str:
     return "\n".join(lines)
 
 
-def feed_catalog(feeds: list[dict], aliases: dict) -> str:
+def feed_catalog(feeds: list[dict], alias_of) -> str:
     if not feeds:
         return "No feeds offered by this system."
-    by_title = {v: k for k, v in aliases.items()}
     lines = [f"ABAP feeds ({len(feeds)}); read one with ReadFeed(feed=<alias or title>):"]
     for f in feeds:
-        alias = by_title.get(f["title"])
+        alias = alias_of(f["title"])
         lines.append(f"  {f['title']}" + (f"  (alias: {alias})" if alias else ""))
     return "\n".join(lines)
 
@@ -730,7 +734,10 @@ def feed_entries(title: str, rows: list[dict], max_rows: int, entry: int,
                 + (to_text(e["summary"]) or "(no text)"))
     lines = [f"{title} ({len(rows)} entries, newest first; entry=N reads one in full):"]
     for i, e in enumerate(rows[:max_rows], 1):
-        snippet = " ".join(to_text(e["summary"]).split())[:160]
+        # A structured page (dump, gateway log) opens with its menu and
+        # section headings, which say nothing the title does not.
+        snippet = "" if re.search(r"(?i)<h[1-6]\b", e["summary"]) else \
+            " ".join(to_text(e["summary"]).split())[:160]
         lines.append(f"  {i:>2}. {e['date'][:19]}  {e['author'] or '?':<12}  {e['title']}"
                      + (f"\n      {snippet}" if snippet else ""))
     return "\n".join(lines)

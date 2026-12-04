@@ -158,7 +158,7 @@ def register(mcp, ctx: ToolContext, tool) -> None:
         The records are read in the Fiori app the reply links (not over ADT).
         """
         return with_debug(system, lambda s: fmt.sql_trace_state(
-            diag.set_sql_trace(s, on, user)))
+            diag.set_sql_trace(s, on, user), switched=True))
 
     @tool("ReadFeed", group=GROUP)
     def read_feed(system: str, feed: str = "", since: str = "",
@@ -177,7 +177,7 @@ def register(mcp, ctx: ToolContext, tool) -> None:
         def run(s):
             available = feeds.catalog(s)
             if not feed.strip():
-                return fmt.feed_catalog(available, feeds.ALIASES)
+                return fmt.feed_catalog(available, feeds.alias_of)
             match = feeds.find(available, feed)
             if match is None:
                 return (f"Error: unknown feed {feed!r}. Aliases: "

@@ -79,3 +79,28 @@ def test_release_state_requests_the_encoded_object_uri():
 def test_function_module_is_labelled_func():
     assert apirelease.type_code("FUGR/FF") == "FUNC"
     assert apirelease.type_code("CLAS/OC") == "CLAS"
+
+
+TWO_CONTRACTS_SAME_SUCCESSOR = NOT_RELEASED.replace(
+    b"</ars:apiRelease>",
+    b"""<ars:c0Release ars:contract="C0" ars:useInKeyUserApps="false" ars:useInSAPCloudPlatform="false">
+ <ars:status ars:state="NOT_RELEASED" ars:stateDescription="Not Released"/>
+ <ars:successors><ars:successor adtcore:uri="/sap/bc/adt/ddic/ddl/sources/i_product" adtcore:type="DDLS/DF" adtcore:name="I_PRODUCT"/></ars:successors>
+</ars:c0Release></ars:apiRelease>""")
+
+
+def test_successor_named_by_two_contracts_is_listed_once():
+    lines = apirelease.verdict(apirelease.parse_release(TWO_CONTRACTS_SAME_SUCCESSOR))
+    assert lines[1] == "Successor: DDLS I_PRODUCT"
+
+
+def test_missing_object_is_reported_not_found():
+    def handler(request):
+        if "/apireleases/" in request.url.path:
+            return httpx.Response(200, content=b'<ars:apiRelease xmlns:ars="http://www.sap.com/adt/ars"/>')
+        return httpx.Response(404)
+
+    s = AdtSession(System.from_dict("DEV", {"url": "https://sap:44300"}),
+                   transport=httpx.MockTransport(handler))
+    with pytest.raises(ValueError, match="TABL ZZ_NO_SUCH_TABLE not found"):
+        apirelease.release_state(s, "TABL", "zz_no_such_table")

@@ -12,7 +12,9 @@ from .xmlutil import attrs, iter_named, localname
 FEEDS = f"{uri_mod.ADT}/feeds"
 ATOM = "application/atom+xml;type=feed"
 
-# Tên ngắn -> tiêu đề feed như trong danh mục.
+# Tên ngắn -> một đoạn của tiêu đề feed (không phân biệt hoa thường). Đoạn,
+# không phải nguyên tiêu đề: cùng một feed mang tên "ABAP ..." hay "RAP ..."
+# tuỳ release.
 ALIASES = {
     "gateway_log": "SAP Gateway Error Log",
     "system_messages": "ABAP System Messages",
@@ -20,7 +22,7 @@ ALIASES = {
     "event_log": "Enterprise Event Enablement Error Log",
     "uri_errors": "URI Creation Errors",
     "atc": "ATC Findings",
-    "contract_violations": "ABAP Contract Check Violations",
+    "contract_violations": "Contract Check Violations",
 }
 
 
@@ -74,11 +76,16 @@ def catalog(session: AdtSession) -> list[dict]:
     return parse_catalog(resp.content)
 
 
+def alias_of(title: str) -> str:
+    """Tên ngắn của một feed, '' nếu không có."""
+    return next((k for k, part in ALIASES.items()
+                 if part.lower() in title.lower()), "")
+
+
 def find(feeds: list[dict], feed: str) -> dict | None:
     """Theo tên ngắn, rồi theo một đoạn của tiêu đề (không phân biệt hoa thường)."""
     key = feed.strip().lower()
-    title = ALIASES.get(key)
-    return (next((f for f in feeds if title and f["title"] == title), None)
+    return (next((f for f in feeds if key and alias_of(f["title"]) == key), None)
             or next((f for f in feeds if key and key in f["title"].lower()), None))
 
 

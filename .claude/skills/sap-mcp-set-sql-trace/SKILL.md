@@ -46,7 +46,8 @@ SetSQLTrace("DEV", True, "DEVUSER")
 
 - Always switch it off when done: the trace slows the whole application
   server and fills the trace files.
-- Only the application server this session runs on is switched.
+- Every application server is switched; the reply lists the others as
+  "also switched on", which is this call's doing, not someone else's trace.
 - The records are not served over ADT on NetWeaver 7.58: open the Fiori
   link in the reply (SQL Trace Analysis) or ST05.
 

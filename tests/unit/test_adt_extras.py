@@ -45,10 +45,20 @@ def test_dependency_tree_requests_by_name_and_drops_related_objects():
         return httpx.Response(200, content=GRAPH)
 
     tree = cds.dependency_tree(sess(handler), "zdemo_i_item")
-    assert seen[0].params["ddlsourceName"] == "ZDEMO_I_ITEM"
+    assert seen[-1].params["ddlsourceName"] == "ZDEMO_I_ITEM"
     assert [c["name"] for c in tree["children"]] == ["ZDEMO_TABLE"]
     assert fmt.cds_dependencies(tree).splitlines() == [
         "ZDEMO_I_ITEM (DDLS) [DCL]", "  FROM ZDEMO_TABLE (TABL)"]
+
+
+def test_dependency_tree_of_a_missing_view_says_not_found():
+    def handler(request):
+        if "graphdata" in request.url.path:
+            return httpx.Response(400, text="Dependencies can only be calculated for CDS views")
+        return httpx.Response(404)
+
+    with pytest.raises(ValueError, match="ZZ_NO_SUCH_CDS not found"):
+        cds.dependency_tree(sess(handler), "zz_no_such_cds")
 
 
 CHAIN = b"""<?xml version="1.0" encoding="utf-8"?>
@@ -271,3 +281,26 @@ def test_run_http_cuts_long_bodies():
     s = sess(lambda r: httpx.Response(200, headers={"content-type": "text/plain"},
                                       text="x" * 50))
     assert "cut at 10 of 50" in execute.run_http(s, "GET", "/x", max_chars=10)
+
+
+def test_contract_violations_alias_matches_either_title_prefix():
+    for title in ("ABAP Contract Check Violations", "RAP Contract Check Violations"):
+        catalog = [{"title": title, "href": "/sap/bc/adt/x", "summary": ""}]
+        assert feeds.find(catalog, "contract_violations") is catalog[0]
+        assert "(alias: contract_violations)" in fmt.feed_catalog(catalog, feeds.alias_of)
+
+
+def test_structured_feed_pages_get_no_menu_snippet():
+    rows = [{"title": "Dump X", "author": "DEVUSER", "date": "2026-01-15T09:00:00Z",
+             "summary": "<a>Show in Runtime Error Viewer</a><h3>What happened?</h3><p>x</p>"}]
+    out = fmt.feed_entries("ABAP Runtime Errors", rows, 10, 0, diag.html_to_text)
+    assert "Runtime Error Viewer" not in out and "Dump X" in out
+
+
+def test_sql_trace_switched_on_everywhere_is_not_reported_as_someone_else():
+    state = {"instance": "DEV_00", "types": {"sqlOn": True}, "filter": {},
+             "others_on": ["DEV_01: sqlOn"]}
+    out = fmt.sql_trace_state(state, switched=True)
+    assert "also switched on, application server DEV_01" in out
+    assert "SetSQLTrace(on=False)" in out
+    assert "other application server" in fmt.sql_trace_state(state)

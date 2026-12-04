@@ -4,7 +4,7 @@ Hai thứ Eclipse có mà SAP GUI không có. Endpoint và hình dạng XML lấ
 ADT-MCP, đã chạy trên hệ thật.
 """
 from ..transport.session import AdtSession
-from . import uri as uri_mod
+from . import crud, uri as uri_mod
 from .xmlutil import attrs, localname, parse
 
 DEPENDENCIES = f"{uri_mod.ADT}/ddic/ddl/dependencies/graphdata"
@@ -43,7 +43,10 @@ def parse_dependency_graph(data: bytes) -> dict | None:
 
 def dependency_tree(session: AdtSession, ddls: str) -> dict:
     name = ddls.strip().upper()
-    uri_mod.root_path("DDLS", name)  # validate the name
+    # SAP answers a missing view with "Dependencies can only be calculated
+    # for CDS views", which reads like a wrong object type.
+    if not crud.exists(session, "DDLS", name):
+        raise ValueError(f"CDS view (DDLS) {name} not found")
     resp = session.get(DEPENDENCIES, params={"ddlsourceName": name},
                        action=f"reading the dependency tree of {name}")
     tree = parse_dependency_graph(resp.content)

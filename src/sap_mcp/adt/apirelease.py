@@ -103,6 +103,11 @@ def release_state(session: AdtSession, object_type: str = "", name: str = "",
     resp = session.get(f"{BASE}/{urllib.parse.quote(path, safe='')}",
                        accept=ACCEPT, action="reading the API release state")
     result = parse_release(resp.content)
+    # A missing object also gets an empty answer, not a 404: tell them apart.
+    if not result["contracts"] and session.get(
+            path, check=False, action="checking the object").status_code == 404:
+        label = f"{object_type.upper()} {name.upper()}".strip() or path
+        raise ValueError(f"{label} not found")
     result["language_version"] = language_version(session, path)
     result["uri"] = path
     return result
@@ -131,10 +136,11 @@ def verdict(result: dict) -> list[str]:
     else:
         lines.append("Not released for use (C1): ABAP for Cloud Development "
                      "cannot use it; classic (tier 3) code only, or wrap it.")
-        succ = [s for c in result["contracts"] for s in c["successors"]]
+        # C0 and C1 often name the same successor: list it once.
+        succ = dict.fromkeys(f"{type_code(s['type'])} {s['name']}"
+                             for c in result["contracts"] for s in c["successors"])
         if succ:
-            lines.append("Successor: " + ", ".join(
-                f"{type_code(s['type'])} {s['name']}" for s in succ))
+            lines.append("Successor: " + ", ".join(succ))
     c0 = by.get("C0")
     if c0 and c0["state"] == "RELEASED":
         lines.append("Released for extension (C0).")
