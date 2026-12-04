@@ -43,10 +43,11 @@ WriteSource(system, object_type, name, source, package=None, transport=None,
   `SAPL<group>`), TABL and STRU (DDL source, `define table ...`), DDLS, DDLX,
   BDEF, SRVD, DCLS (CDS access control, `define role ...`).
 - Function group include (forms, PBO/PAI modules): INCL with the SAP name
-  `L<group><3 chars>`, e.g. `LZDEMOF01` for group `ZDEMO`. The server creates
-  it inside the group. Then add `INCLUDE lzdemof01.` to the main program with
-  `EditSource("DEV", "FUGR", "ZDEMO", ...)`, otherwise the include is not
-  compiled. Writing INCL or PROG `SAPLZDEMO` also goes to the main program.
+  `L<group><3 chars>`, e.g. `LZDEMOF01` for group `ZDEMO`; no `parent`
+  needed. The server creates it inside the group and SAP adds the
+  `INCLUDE lzdemof01.` line to the main program itself: do NOT add it by
+  hand (a second line breaks the group). Writing INCL or PROG `SAPLZDEMO`
+  goes to the main program.
 - `include`: CLAS only; `main`, `definitions`, `implementations`, `macros`,
   `testclasses`. A missing include (e.g. test classes) is created first.
 - `description`: used only on create; default `<TYPE> <NAME>`.

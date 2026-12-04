@@ -179,8 +179,9 @@ def test_create_function_group_include_posts_under_the_group(code, parent):
     assert "/sap/bc/adt/functions/groups/ZFG/includes" in seen["url"]
     assert "finclude:abapFunctionGroupInclude" in seen["body"]
     assert 'adtcore:type="FUGR/I"' in seen["body"]
-    assert ('adtcore:uri="/sap/bc/adt/functions/groups/ZFG"'
-            in seen["body"])
+    body = seen["body"]
+    assert 'adtcore:uri="/sap/bc/adt/functions/groups/zfg"' in body
+    assert body.index("containerRef") < body.index("packageRef")
 
 
 @pytest.mark.parametrize("code,ct", [

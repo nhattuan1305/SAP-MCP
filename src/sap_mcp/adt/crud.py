@@ -167,12 +167,15 @@ def build_creation_body(object_type: str, name: str, package: str,
                  f'srvb:version={quoteattr(version)} srvb:category="0">'
                  f'<srvb:implementation adtcore:name={quoteattr(obj)}/>'
                  f'</srvb:binding>\n')
+    container = ""
     if k.code == "FUGR/I" and parent:
+        # Shape that worked on a real system: containerRef before packageRef,
+        # lower-case uri like Eclipse sends.
         group = parent.strip().upper()
-        extra = (f'  <adtcore:containerRef adtcore:name={quoteattr(group)} '
-                 f'adtcore:type="FUGR/F" adtcore:uri='
-                 f'{quoteattr(uri.root_path("FUGR", group))}/>\n')
-    body = (f'{head}>\n'
+        container = (f'  <adtcore:containerRef adtcore:name={quoteattr(group)} '
+                     f'adtcore:type="FUGR/F" adtcore:uri='
+                     f'{quoteattr(uri.root_path("FUGR", group).lower())}/>\n')
+    body = (f'{head}>\n{container}'
             f'  <adtcore:packageRef adtcore:name={quoteattr(pkg)}/>\n'
             f'{extra}</{root}>')
     return body
