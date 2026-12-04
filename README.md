@@ -138,8 +138,9 @@ và `/plugin install sap-mcp@sap-mcp`. Cài xong mở lại `copilot`.
   `sap-mcp` từ "Chat: Open Customizations" → Browse.
 - Plugin đã cài bằng Copilot CLI thì VS Code tự thấy, không cần cài lại.
 
-**Sau khi cài**: gõ `/admin` (hoặc `/sap-mcp:admin`, tuỳ client) để kiểm tra
-máy và mở web admin, rồi thêm hệ SAP như bước 3 đến 6 của phần Claude Code.
+**Sau khi cài**: admin là skill `admin` của plugin. Gõ `/admin` hoặc nhắn
+"mở sap-mcp admin" để kiểm tra máy và mở web admin, rồi thêm hệ SAP như bước 3
+đến 6 của phần Claude Code. Trong VS Code dùng chế độ Agent.
 Server hiện tên `sap-abap`. Nếu nó báo lỗi vì bật trước khi tải xong lần đầu:
 Copilot CLI gõ `/mcp`, VS Code dùng "MCP: List Servers" để khởi động lại.
 

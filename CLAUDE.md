@@ -12,7 +12,7 @@ MCP server (Python, FastMCP) cho SAP on-premise qua ADT, kèm web admin.
 - `.claude/skills/sap-mcp-<tool>/SKILL.md`: một skill cho mỗi tool (cả tool
   chỉ có ở mode expert). Mẫu: `.claude/skills/TEMPLATE.md`.
 - `docs/`: tài liệu cho người đọc. `docs/tools.md` là mục lục tool.
-- `.claude-plugin/`, `commands/admin.md`, `src/sap_mcp/admin.py`: đóng gói
+- `.claude-plugin/`, `skills/admin/SKILL.md`, `src/sap_mcp/admin.py`: đóng gói
   repo thành plugin Claude Code (skill, MCP server stdio chạy qua `uv`, lệnh
   `/sap-mcp:admin` kiểm tra máy rồi mở web admin port 8767). Cấu hình plugin ở `~/.sap-mcp/systems.json`. Sửa xong
   chạy `claude plugin validate ./`. `.github/plugin/plugin.json` là bản cho
@@ -72,6 +72,11 @@ tool, `INSTRUCTIONS` và commit message.
   trong `references/` cạnh `SKILL.md`. Tài liệu trong `docs/` viết tiếng Việt.
 - Chi tiết của một tool chỉ nằm trong skill của nó. `docs/` chỉ trỏ tới,
   không chép lại.
+
+## Commit
+
+- Author là `nhatpd`. Không thêm `Co-Authored-By` hay dòng nào nhắc Claude,
+  AI trong commit message và mô tả PR.
 
 ## Quy tắc ghi ở đâu
 

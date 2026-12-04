@@ -1,5 +1,6 @@
 ---
-description: Check this machine, install what sap-mcp needs (asks first), then open the web admin to add SAP systems
+name: admin
+description: Check this machine, install what sap-mcp needs (asks first), then open the sap-mcp web admin to add or edit SAP systems. Use when the user asks to set up sap-mcp, open its admin, add a SAP system, change a SAP password, or when SAP tools fail because no system is configured.
 allowed-tools: Bash, PowerShell, AskUserQuestion
 ---
 
@@ -8,9 +9,9 @@ Set up sap-mcp on this machine and open its web admin. Config lives in
 
 In every command below, `ROOT` means `"${CLAUDE_PLUGIN_ROOT}"`, quotes included.
 If ROOT above is not a full folder path (GitHub Copilot leaves the variable as is), ROOT is
-the quoted full path of the folder holding `src/sap_mcp/admin.py` of this plugin. Look for it
-under `~/.copilot/installed-plugins/` (Copilot CLI and VS Code), then under `~/.vscode` and
-`~/.claude/plugins`; take the newest if there are several.
+the quoted full path of the plugin folder: two levels above this `SKILL.md` (it holds
+`src/sap_mcp/admin.py`). If this file's path is unknown, look for `src/sap_mcp/admin.py` under
+`~/.copilot/installed-plugins/`, then `~/.vscode` and `~/.claude/plugins`; take the newest.
 `UV` means `uv`, or the full path from step 1 when uv was just installed.
 
 ## 1. uv

@@ -5,8 +5,7 @@
   "repository": "https://github.com/nhattuan1305/SAP-MCP",
   "license": "MIT",
   "keywords": ["sap", "abap", "adt", "mcp"],
-  "skills": "./.claude/skills/",
-  "commands": "./commands/",
+  "skills": ["./.claude/skills/", "./skills/"],
   "mcpServers": {
     "sap-abap": {
       "type": "stdio",
